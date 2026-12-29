@@ -1,0 +1,870 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LEO rhythm trainer</title>
+<style>
+  :root { --bg: #181310; --fg: #ece3d6; --muted: rgba(236,227,214,0.78); --accent: #c8a96e; --panel: #292019; --cup: #6b4a2e; --rim: #e6dccf; --canvas: #1b1512; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+               -webkit-user-select: none; user-select: none; overflow: hidden; -webkit-tap-highlight-color: transparent;
+               touch-action: none; overscroll-behavior: none; }
+  #bar { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 8px 10px 4px; min-height: 58px; }
+  /* two lines each, never a mid-sentence ellipsis on a phone */
+  #title, #tip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  #title { font-weight: 800; font-size: 15px; letter-spacing: 0.02em; line-height: 1.25; }
+  #tip { font-size: 13px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+  #left { min-width: 0; flex: 1; }
+  #score { font-variant-numeric: tabular-nums; font-size: 12px; text-align: right; white-space: nowrap; line-height: 1.25; }
+  #score b { font-size: 20px; display: block; }
+  canvas { display: block; touch-action: none; margin: 0 auto; border-radius: 6px; }
+  #foot { display: flex; gap: 8px; padding: 8px 10px 10px; align-items: center; font-size: 12px; flex-wrap: wrap; }
+  button { background: var(--accent); color: var(--on-accent, #2b2119); border: 0; border-radius: 8px; padding: 12px 18px; font-weight: 700; font-size: 14px; cursor: pointer; min-height: 44px; }
+  button.alt { background: var(--panel); color: var(--fg); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #scale { color: var(--muted); margin-left: auto; }
+  #stage { position: relative; }
+  #overlay { position: absolute; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; pointer-events: none; }
+  #overlay button { pointer-events: auto; box-shadow: 0 2px 10px rgba(0,0,0,0.35); font-size: 16px; padding: 14px 24px; }
+  #overlay[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <div id="left"><div id="title" role="status" aria-live="polite">Tap Start, then rest the spout on the blue dot</div><div id="tip">The phone is the cup: far side at the top, handle toward you.</div></div>
+  <div id="score"></div>
+</div>
+<div id="stage">
+<canvas id="c" role="img" aria-label="Cup: follow the ghost spout"></canvas>
+<div id="overlay"><button id="bigstart" aria-label="Start the drill">▶ Start</button><button id="bigdemo" class="alt" hidden aria-label="Demo: watch the ghost pour it">Demo</button></div>
+</div>
+<div id="foot">
+  <button id="start">Start</button>
+  <button id="finish" class="alt" disabled>Finish</button>
+  <button id="reset" class="alt">Restart</button>
+  <button id="sound" class="alt" title="Metronome and hit sounds" aria-label="Sound off">🔇</button>
+  <button id="demo" class="alt" title="Watch the ghost pour the route by itself" aria-label="Demo: watch the ghost pour it">▶ Demo</button>
+  <span id="scale"></span>
+</div>
+<script src="foam.js?v=1"></script>
+<script>
+(function () {
+  // ── Streamlit component protocol (no build step) ────────────────────────
+  function send(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data || {}), "*");
+  }
+  var lastHeight = -1;
+  function setHeight() {
+    var h = document.body.scrollHeight;
+    if (h !== lastHeight) { lastHeight = h; send("streamlit:setFrameHeight", { height: h }); }
+  }
+  function setValue(v) { send("streamlit:setComponentValue", { value: v, dataType: "json" }); }
+
+  // ── drill state (mirrors latte_coach.spout.SpoutTrainer._advance) ────────
+  var GATE_TOL = 0.18, GATE_MAX = 5.0, PATH_TOL = 0.14, FREE = 0.06, SPAN = 0.40, SAMPLE_HZ = 30;
+  var steps = [], tempo = 1.0, cupMm = 80, cfgKey = "", runId = 0, countIn = true, labMode = false, cells = 0;
+  // orientation: "flat" (far side at the top, handle toward you) or a HELD cup —
+  // the bottom of the phone is the handle and the pour runs across the screen,
+  // perpendicular to the handle: far side on the left for a right-handed barista
+  // (the pitcher comes from the right), mirrored for a left-handed one.
+  var orient = "held-right", useTilt = true, lastFocus = null;
+  var tilt = { available: false, deg: 0, samples: 0, err: 0, target: 0 };
+  var foam = null, foamDt = 0, FLOW_Q = { THIN: 0.35, OPEN: 1.0, PUSH: 0.85, PULSE: 0.7, STOP: 0 }, HEIGHT_PHI = { HIGH: 0.04, LOW: 1.0, LIFT: 0 };
+  var lastPourQ = 0, routeTotal = 1;
+  var started = false, done = false, finished = false, t0 = 0, t0Perf = 0, tNow = 0, lastFrameNow = 0;
+  var i = 0, gating = true, gateT0 = null, tStep = 0, running = false, progress = 0, target = [0, 0];
+  var pointer = null, down = false, downSince = 0, upSince = 0, samples = [], lastSample = -1, errSum = 0, errN = 0, trail = [];
+  var counting = false, countStart = 0, COUNT_S = 2.0;
+  // demo: the ghost pours the route by itself (nothing is posted back)
+  var demoMode = false;
+  var finePointer = false;
+  try { finePointer = window.matchMedia("(pointer: fine)").matches; } catch (_) {}
+  // on a laptop the demo is the natural first press: give it the accent
+  if (finePointer) { try { document.getElementById("demo").className = ""; } catch (_) {} }
+
+  var cv = document.getElementById("c"), ctx = cv.getContext("2d");
+  var W = 300, LANE = 64, cx = 150, cy = 150, R = 100, dpr = 1, scaleNote = "";
+  // CH: the cup area's height — taller than W for a held cup, so the handle
+  // drawn below the cup (the bottom of the phone) is never clipped
+  var CH = 300;
+  var staticLayer = null;
+
+  // ── rhythm game ─────────────────────────────────────────────────────────
+  var TIERS = ["PERFECT", "GREAT", "GOOD", "MISS"], POINTS = [300, 200, 100, 0];
+  var TIER_COL = ["#8fe08f", "#7cc4ff", "#ffdc3c", "#ff7a6b"];
+  var JUDGE = {
+    tick: { space: [0.06, 0.14, 0.26] }, hold: { space: [0.06, 0.14, 0.26] },
+    hit: { space: [0.06, 0.12, 0.18], lateMs: [80, 200, 600] },
+    beat: { timeFrac: [1 / 8, 1 / 5, 1 / 3], timeMinMs: [40, 70, 110], swing: [0.5, 0.35, 0.2] },
+    lift: { lifted: [0.9, 0.7, 0.5] }
+  };
+  var HOLD_DRIFT = 0.08, DEBOUNCE_MS = 80;
+  var chart = [], stepStart = [], stepEnd = [], game = null, popups = [], results = null, wig = null;
+  var breakFrames = [], holdPts = [], lastJudgement = null, pausedGap = false;
+
+  function newGame() {
+    return { score: 0, combo: 0, maxCombo: 0, multiplier: 1, health: 100, healthMin: 100, milkOutStep: null,
+             judged: 0, points: 0, counts: [0, 0, 0, 0], accuracy: 1, grade: "", misses: 0,
+             steps: steps.map(function (s, k) { return { index: k, name: s.name, primitive: s.primitive, counts: [0, 0, 0, 0],
+                                                          arrival_ms: null, lifted: null, wiggle: null }; }) };
+  }
+  function tierBy(v, bands) { for (var k = 0; k < bands.length; k++) if (v <= bands[k]) return k; return 3; }
+  function tierByDesc(v, bands) { for (var k = 0; k < bands.length; k++) if (v >= bands[k]) return k; return 3; }
+  function applyJudgement(note, tier, dt) {
+    if (note.tier !== null && note.tier !== undefined) return;
+    note.tier = tier; note.dt = dt || 0;
+    var g = game, st = g.steps[note.step];
+    g.judged++; g.points += POINTS[tier]; g.counts[tier]++; st.counts[tier]++;
+    if (tier === 3) { g.combo = 0; g.misses++; g.health -= (note.type === "hit" || note.type === "lift") ? 12 : 6; }
+    else { g.combo++; g.maxCombo = Math.max(g.maxCombo, g.combo); g.health += tier === 0 ? 2 : (tier === 1 ? 1 : 0); }
+    g.health = Math.min(100, Math.max(0, g.health)); g.healthMin = Math.min(g.healthMin, g.health);
+    if (g.health <= 0 && g.milkOutStep === null) g.milkOutStep = note.step;
+    g.multiplier = g.milkOutStep !== null ? 1 : 1 + Math.min(Math.floor(g.combo / 10), 3);
+    g.score += POINTS[tier] * g.multiplier;
+    g.accuracy = g.judged ? g.points / (300 * g.judged) : 1;
+    lastJudgement = { tier: tier, type: note.type, step: note.step, dt: note.dt };
+    var lanePos = note.type === "beat" || note.type === "lift" ? null : note.pos;
+    popups.push({ text: TIERS[tier], col: TIER_COL[tier], at: tNow, pos: lanePos || target });
+    if (popups.length > 12) popups.shift();
+    if (tier !== 3 && g.combo > 0 && g.combo % 10 === 0) { popups.push({ text: "x" + g.combo + " combo", col: "#ffd54a", at: tNow, pos: null }); playSound("combo"); }
+    playSound(TIERS[tier].toLowerCase());
+    if (tier === 0 && navigator.vibrate) { try { navigator.vibrate(8); } catch (_) {} }
+  }
+  function gradeOf(g) {
+    var a = g.accuracy;
+    if (g.judged === 0) return "";
+    if (a >= 0.95 && g.misses === 0) return "S";
+    if (a >= 0.90) return "A";
+    if (a >= 0.80) return "B";
+    if (a >= 0.70) return "C";
+    return "D";
+  }
+
+  // ── geometry ─────────────────────────────────────────────────────────────
+  function isMobile() {
+    return /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && window.innerWidth < 900);
+  }
+  function pxPerMm() { return (isMobile() ? 160 : 96) / 25.4; }
+  // "auto" (the app's default): held like a cup where there is a touch
+  // screen to hold, flat (far side at the top) on a laptop, where the demo
+  // should draw the design the way Analyze showed it
+  function resolveOrient(o) {
+    if (o === "flat" || o === "held-left" || o === "held-right") return o;
+    if (o === "auto") return (isMobile() || !finePointer) ? "held-right" : "flat";
+    return "held-right";
+  }
+  function layout() {
+    W = Math.max(240, Math.min(window.innerWidth - 4, 720));
+    // on a laptop the life-size cup is small: don't frame it in a 700 px square
+    if (!isMobile()) W = Math.min(W, Math.max(440, Math.round((cupMm / 2) * pxPerMm() * 2.6)));
+    dpr = window.devicePixelRatio || 1;
+    cx = W / 2; cy = W / 2;
+    var life = (cupMm / 2) * pxPerMm();
+    var maxR = W * 0.44;
+    if (life <= maxR) { R = life; scaleNote = "cup at ~life size (" + cupMm + " mm)"; }
+    else { R = maxR; scaleNote = "cup at ~" + Math.round(100 * maxR / life) + "% of " + cupMm + " mm"; }
+    CH = orient === "flat" ? W : Math.round(Math.max(W, cy + R * 1.3 + 30));
+    cv.style.width = W + "px"; cv.style.height = (CH + LANE) + "px";
+    cv.width = Math.round(W * dpr); cv.height = Math.round((CH + LANE) * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    document.getElementById("scale").textContent = scaleNote;
+    // below the cup's centre, where the route's start dot rarely sits
+    document.getElementById("overlay").style.top = Math.round(cy + 0.45 * R - 26) + "px";
+    staticLayer = null;
+    setHeight();
+    try {
+      var mq = window.matchMedia("(resolution: " + dpr + "dppx)");
+      var once = function () { mq.removeEventListener ? mq.removeEventListener("change", once) : null; layout(); };
+      if (mq.addEventListener) mq.addEventListener("change", once);
+    } catch (_) {}
+  }
+  function cum(step) {
+    if (step._cum) return step._cum;
+    var c = [0]; for (var k = 1; k < step.path.length; k++) {
+      var a = step.path[k - 1], b = step.path[k];
+      c.push(c[k - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    step._cum = c; return c;
+  }
+  function pointAt(step, p) {
+    if (step.path.length === 1) return step.path[0];
+    var c = cum(step), total = c[c.length - 1];
+    if (total <= 1e-9) return step.path[0];
+    var s = Math.min(Math.max(p, 0), 1) * total, k = 0;
+    while (k < c.length - 2 && c[k + 1] < s) k++;
+    var seg = c[k + 1] - c[k], f = seg > 1e-9 ? (s - c[k]) / seg : 0;
+    var a = step.path[k], b = step.path[k + 1];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  }
+  function isBreak(step) { return step.primitive === "stop" || step.primitive === "lift"; }
+  function dur(k) { return steps[k].seconds / tempo; }
+  function axisOf(step) {
+    var a = step.path[0], b = step.path[step.path.length - 1], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (len < 1e-6) return { ax: 0, ay: 1, px: 1, py: 0 };
+    return { ax: dx / len, ay: dy / len, px: -dy / len, py: dx / len };
+  }
+
+  // ── chart compiler: every step becomes timed notes (times relative to the step start) ──
+  function compileChart() {
+    return steps.map(function (s, k) {
+      var d = dur(k), notes = [];
+      if (isBreak(s)) { notes.push({ type: "lift", step: k, tRel: d, pos: s.path[0], tier: null }); return notes; }
+      notes.push({ type: "hit", step: k, tRel: 0, pos: s.path[0], tier: null });
+      if (s.primitive === "wiggle" && s.path.length >= 3) {
+        var c = cum(s), total = c[c.length - 1] || 1, ax = axisOf(s);
+        for (var j = 1; j < s.path.length; j++) {
+          var a = s.path[j - 1], b = s.path[j];               // the side it ends on: the way this half swing goes
+          notes.push({ type: "beat", step: k, tRel: d * c[j] / total, pos: b, side: (b[0] - a[0]) * ax.px + (b[1] - a[1]) * ax.py > 0 ? 1 : -1, j: j, tier: null });
+        }
+      } else {
+        var tick = Math.min(0.25, d / 3), n = Math.floor(d / tick + 1e-6);
+        for (var j2 = 1; j2 <= n; j2++) { var tr = j2 * tick; if (tr > d + 1e-6) break;
+          notes.push({ type: s.path.length === 1 ? "hold" : "tick", step: k, tRel: tr, pos: pointAt(s, tr / d), tier: null }); }
+      }
+      return notes;
+    });
+  }
+  function noteTime(note) {
+    var k = note.step;
+    if (stepStart[k] !== undefined) return stepStart[k] + note.tRel;
+    var base;
+    if (k === i) base = tNow;
+    else { base = (running && stepStart[i] !== undefined) ? stepStart[i] : tNow; for (var m = i; m < k; m++) base += dur(m); }
+    return base + note.tRel;
+  }
+
+  // ── wiggle judge: EMA high-pass + hysteresis reversal detector (mirrors latte_coach.oscillation) ──
+  function Reversals(h) { this.h = Math.max(h, 1e-9); this.dir = 0; this.extV = 0; this.extT = 0; this.extremes = [];
+    this.maxV = -Infinity; this.tMax = 0; this.minV = Infinity; this.tMin = 0; this.hist = []; }
+  Reversals.prototype.refine = function (tExt, vExt, kind) {
+    var h = this.hist, idx = -1;
+    for (var k = 0; k < h.length; k++) if (h[k][0] === tExt) { idx = k; break; }
+    if (idx > 0 && idx + 1 < h.length) {
+      var b = h[idx - 1], a = h[idx + 1], denom = b[1] - 2 * vExt + a[1];
+      if (Math.abs(denom) > 1e-12 && !((kind > 0 && denom > 0) || (kind < 0 && denom < 0))) {
+        var dt = 0.5 * (a[0] - b[0]);
+        if (dt > 0) { var delta = 0.5 * (b[1] - a[1]) / denom * dt; return tExt + Math.min(Math.max(delta, -0.5 * dt), 0.5 * dt); }
+      }
+    }
+    return tExt;
+  };
+  Reversals.prototype.push = function (t, x) {
+    this.hist.push([t, x]); if (this.hist.length > 48) this.hist.shift();
+    var self = this;
+    function confirm(te, ve, kind) { var p = [self.refine(te, ve, kind), ve, kind]; self.extremes.push(p); return p; }
+    if (this.dir === 0) {
+      if (x > this.maxV) { this.maxV = x; this.tMax = t; }
+      if (x < this.minV) { this.minV = x; this.tMin = t; }
+      if (this.maxV - x >= this.h) { this.dir = -1; this.extV = x; this.extT = t; return confirm(this.tMax, this.maxV, 1); }
+      if (x - this.minV >= this.h) { this.dir = 1; this.extV = x; this.extT = t; return confirm(this.tMin, this.minV, -1); }
+      return null;
+    }
+    if (this.dir > 0) {
+      if (x >= this.extV) { this.extV = x; this.extT = t; }
+      else if (this.extV - x >= this.h) { var te = this.extT, ve = this.extV; this.dir = -1; this.extV = x; this.extT = t; return confirm(te, ve, 1); }
+      return null;
+    }
+    if (x <= this.extV) { this.extV = x; this.extT = t; }
+    else if (x - this.extV >= this.h) { var te2 = this.extT, ve2 = this.extV; this.dir = 1; this.extV = x; this.extT = t; return confirm(te2, ve2, -1); }
+    return null;
+  };
+  function prune(ext, amp) {
+    var out = ext.slice(), minSwing = 0.8 * amp, minGap = 1 / 12, changed = true;
+    while (changed && out.length >= 3) {
+      changed = false;
+      for (var k = 1; k < out.length; k++) {
+        if (out[k][0] - out[k - 1][0] < minGap || Math.abs(out[k][1] - out[k - 1][1]) < minSwing) { out.splice(k - 1, 2); changed = true; break; }
+      }
+    }
+    return out;
+  }
+  function median(a) { var b = a.slice().sort(function (x, y) { return x - y; }); var n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : 0; }
+  function summarise(ext, amp) {
+    var e = prune(ext, amp), periods = [];
+    for (var k = 2; k < e.length; k++) { var p = e[k][0] - e[k - 2][0]; if (p > 1e-6) periods.push(p); }
+    var hz = periods.length ? 1 / median(periods) : 0, cv = null, steadiness = null;
+    if (periods.length >= 3) { var med = median(periods); var dev = periods.map(function (p) { return Math.abs(p - med); });
+      cv = med > 0 ? 1.4826 * median(dev) / med : null; if (cv !== null) steadiness = 100 * Math.min(Math.max(1 - (cv - 0.03) / 0.35, 0), 1); }
+    return { hz: hz, reversals: e.length, periods: periods, cv: cv, steadiness: steadiness, extremes: e };
+  }
+  function Wiggle(step, k) {
+    var ax = axisOf(step);
+    this.step = k; this.px = ax.px; this.py = ax.py; this.origin = step.path[0]; this.amp = step.amp || 0.12;
+    this.targetHz = step.target_hz || (step.osc && step.seconds ? step.osc * tempo / step.seconds : 0);
+    this.P = this.targetHz > 0 ? 1 / this.targetHz : 0.4;
+    this.ema = null; this.emaT = 0; this.power = null; this.det = null; this.lastT = -1; this.matched = 0; this.offsets = [];
+    this.swings = []; this.lastExt = null;
+  }
+  Wiggle.prototype.push = function (t, p) {
+    if (t <= this.lastT) return; this.lastT = t;
+    var u = (p[0] - this.origin[0]) * this.px + (p[1] - this.origin[1]) * this.py;
+    var dt = this.ema === null ? 0 : Math.max(t - this.emaT, 0);
+    if (this.ema === null) this.ema = u; else this.ema += (1 - Math.exp(-dt / 0.6)) * (u - this.ema);
+    this.emaT = t;
+    var resid = u - this.ema;
+    if (this.power === null) this.power = resid * resid; else this.power += (1 - Math.exp(-dt / 1.5)) * (resid * resid - this.power);
+    var amp = Math.sqrt(2 * this.power);
+    if (amp < 0.01) return;
+    var h = Math.max(0.3 * amp, 0.003);
+    if (!this.det) this.det = new Reversals(h); else this.det.h = h;
+    var ev = this.det.push(t, resid);
+    if (ev) this.onReversal(ev);
+  };
+  Wiggle.prototype.onReversal = function (ev) {
+    var tRev = ev[0], polarity = ev[2], swing = this.lastExt ? Math.abs(ev[1] - this.lastExt[1]) : 2 * this.amp;
+    this.lastExt = ev;
+    // match the nearest unclaimed beat of the same side within +/- P/3
+    var notes = chart[this.step], best = null, bestDt = Infinity;
+    for (var k = 0; k < notes.length; k++) {
+      var n = notes[k]; if (n.type !== "beat" || n.tier !== null || n.side !== polarity) continue;
+      var tAbs = noteTime(n), d = tRev - tAbs;
+      if (Math.abs(d) <= this.P / 3 && Math.abs(d) < Math.abs(bestDt)) { best = n; bestDt = d; }
+    }
+    if (!best) return;
+    var lim = [Math.max(this.P * JUDGE.beat.timeFrac[0], JUDGE.beat.timeMinMs[0] / 1000), Math.max(this.P * JUDGE.beat.timeFrac[1], JUDGE.beat.timeMinMs[1] / 1000)];
+    var tier = Math.abs(bestDt) <= lim[0] ? 0 : (Math.abs(bestDt) <= lim[1] ? 1 : 2);
+    var sw = swing / (2 * this.amp);
+    if (sw < JUDGE.beat.swing[2]) tier = 3; else if (sw < JUDGE.beat.swing[1]) tier = Math.max(tier, 2); else if (sw < JUDGE.beat.swing[0]) tier = Math.max(tier, 1);
+    this.matched++; this.offsets.push(bestDt * 1000); this.swings.push(swing / 2);
+    applyJudgement(best, tier, bestDt);
+  };
+  Wiggle.prototype.stats = function () {
+    var s = this.det ? summarise(this.det.extremes, Math.sqrt(2 * (this.power || 0))) : { hz: 0, reversals: 0, periods: [], cv: null, steadiness: null };
+    var off = this.offsets.length ? this.offsets.reduce(function (a, b) { return a + b; }, 0) / this.offsets.length : null;
+    var amp = this.swings.length ? this.swings.reduce(function (a, b) { return a + b; }, 0) / this.swings.length : null;
+    return { target_hz: +this.targetHz.toFixed(3), hz: +s.hz.toFixed(3), steadiness: s.steadiness === null ? null : +s.steadiness.toFixed(1),
+             period_cv: s.cv === null ? null : +s.cv.toFixed(3), offset_ms: off === null ? null : Math.round(off), amp: amp === null ? null : +amp.toFixed(4),
+             amp_target: +this.amp.toFixed(4), reversals: s.reversals, beats: chart[this.step].filter(function (n) { return n.type === "beat"; }).length, matched: this.matched };
+  };
+
+  // ── audio (WebAudio oscillators; muted until the speaker button is tapped) ──
+  var audio = null, muted = true, scheduled = {}, schedTimer = null;
+  try { muted = localStorage.getItem("leo_muted") !== "0"; } catch (_) {}
+  function audioInit() { if (audio) return; try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { audio = null; } }
+  function tone(freq, type, secs, gain, when, sweepTo) {
+    if (!audio || muted) return;
+    try {
+      var o = audio.createOscillator(), g = audio.createGain(), at = when === undefined ? audio.currentTime : when;
+      o.type = type; o.frequency.setValueAtTime(freq, at);
+      if (sweepTo) o.frequency.exponentialRampToValueAtTime(sweepTo, at + secs);
+      g.gain.setValueAtTime(gain, at); g.gain.exponentialRampToValueAtTime(0.001, at + secs);
+      o.connect(g); g.connect(audio.destination); o.start(at); o.stop(at + secs + 0.02);
+    } catch (_) {}
+  }
+  function playSound(kind) {
+    if (kind === "perfect") tone(880, "sine", 0.06, 0.2, undefined, 1320);
+    else if (kind === "great") tone(660, "sine", 0.06, 0.18);
+    else if (kind === "good") tone(440, "triangle", 0.08, 0.15);
+    else if (kind === "miss") tone(110, "sawtooth", 0.12, 0.12);
+    else if (kind === "combo") { tone(660, "sine", 0.05, 0.15); tone(990, "sine", 0.05, 0.15, audio ? audio.currentTime + 0.06 : undefined); }
+    else if (kind === "accent") tone(1200, "square", 0.03, 0.25);
+    else if (kind === "tick") tone(900, "triangle", 0.025, 0.18);
+  }
+  function drillToAudio(tDrill) { return audio.currentTime + (tDrill - tNow); }
+  function scheduler() {
+    if (!audio || muted || !started || finished) return;
+    var look = 0.12, step = steps[i];
+    if (!step || !running || step.primitive !== "wiggle") return;
+    var notes = chart[i];
+    for (var k = 0; k < notes.length; k++) {
+      var n = notes[k]; if (n.type !== "beat") continue;
+      var tAbs = noteTime(n); if (tAbs < tNow - 0.02 || tAbs > tNow + look) continue;
+      var key = i + ":" + n.j; if (scheduled[key]) continue; scheduled[key] = true;
+      tone(n.side > 0 ? 1200 : 900, n.side > 0 ? "square" : "triangle", 0.03, n.side > 0 ? 0.25 : 0.18, drillToAudio(tAbs));
+    }
+  }
+  document.getElementById("sound").addEventListener("click", function () {
+    muted = !muted; try { localStorage.setItem("leo_muted", muted ? "1" : "0"); } catch (_) {}
+    document.getElementById("sound").textContent = muted ? "🔇" : "🔊";
+    document.getElementById("sound").setAttribute("aria-label", muted ? "Sound off" : "Sound on");
+    audioInit(); if (audio && audio.resume) audio.resume(); if (!muted) playSound("tick");
+  });
+  document.getElementById("sound").textContent = muted ? "🔇" : "🔊";
+  document.getElementById("sound").setAttribute("aria-label", muted ? "Sound off" : "Sound on");
+
+  // ── reset / start / finish ──────────────────────────────────────────────
+  function reset() {
+    started = false; done = false; finished = false; counting = false; i = 0; gating = true; gateT0 = null; tStep = 0;
+    running = false; progress = 0; samples = []; lastSample = -1; errSum = 0; errN = 0; trail = []; pointer = null; down = false;
+    target = steps.length ? steps[0].path[0] : [0, 0];
+    chart = compileChart(); stepStart = []; stepEnd = []; game = newGame(); popups = []; results = null; wig = null; breakFrames = []; holdPts = [];
+    routeTotal = 0; for (var k0 = 0; k0 < steps.length; k0++) routeTotal += dur(k0); routeTotal = Math.max(routeTotal, 1);
+    foamDt = 0; lastPourQ = 0; tilt.samples = 0; tilt.err = 0;
+    try { foam = (window.LeoFoam && steps.length) ? new LeoFoam(cells = cells || LeoFoam.fit()) : null; } catch (_) { foam = null; }
+    scheduled = {}; lastJudgement = null; pausedGap = false;
+    document.getElementById("start").disabled = !steps.length;
+    document.getElementById("start").textContent = "Start";
+    showOverlay(!!steps.length);
+    document.getElementById("finish").disabled = true;
+    demoMode = false; document.getElementById("demo").disabled = !steps.length;
+    setText(labMode ? "Tap Start, then wiggle in place on the dot" : "Tap Start, then rest the spout on the blue dot", idleTip());
+    document.getElementById("score").innerHTML = ""; lastScoreHtml = "";
+  }
+  function showOverlay(on) {
+    var ov = document.getElementById("overlay");
+    if (on) ov.removeAttribute("hidden"); else ov.setAttribute("hidden", "");
+    document.getElementById("bigdemo").hidden = !finePointer;
+  }
+  function idleTip() {
+    if (labMode) return "Match the metronome: one swing per tick, wrist only.";
+    if (finePointer) return "On a laptop? Drag with the mouse, or press Demo to watch the pour.";
+    return orient === "flat" ? "The phone is the cup: far side at the top, handle toward you."
+                             : "Hold the phone like the cup: the bottom is the handle, the pour runs across the screen.";
+  }
+  var lastScoreHtml = "";
+  function scoreHtml(g, final) {
+    var pts = String(g.score).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    var mid = final ? "max combo " + g.maxCombo : (g.combo ? g.combo + " combo · x" + g.multiplier : "x" + g.multiplier);
+    return "<b>" + pts + "</b>" + mid + "<div>" + Math.round(g.accuracy * 100) + "% · " + tempo + "×</div>";
+  }
+  function setText(a, b) { document.getElementById("title").textContent = a; document.getElementById("tip").textContent = b || ""; }
+  function setScore(html) { if (html !== lastScoreHtml) { lastScoreHtml = html; document.getElementById("score").innerHTML = html; } }
+
+  var tiltHooked = false;
+  function onTilt(ev) {
+    if (ev.gamma === null || ev.gamma === undefined) return;
+    // the phone is the cup: tilting the pitcher side down is positive tilt
+    var toward = orient === "held-left" ? -ev.gamma : ev.gamma;
+    if (orient === "flat") toward = -ev.beta;
+    tilt.available = true; tilt.deg = toward;
+  }
+  function hookTilt() {
+    if (tiltHooked || !useTilt || orient === "flat") return;
+    tiltHooked = true;
+    try {
+      if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function") {
+        DeviceOrientationEvent.requestPermission().then(function (state) { if (state === "granted") window.addEventListener("deviceorientation", onTilt); }).catch(function () {});
+      } else if (window.DeviceOrientationEvent) { window.addEventListener("deviceorientation", onTilt); }
+    } catch (_) {}
+  }
+  function beginRun(demo) {
+    runId++; reset(); demoMode = !!demo;
+    if (!demoMode) hookTilt();
+    audioInit(); if (audio && audio.resume) { try { audio.resume(); } catch (_) {} }
+    document.getElementById("start").disabled = true; document.getElementById("finish").disabled = false;
+    document.getElementById("demo").disabled = true; showOverlay(false);
+    if (countIn && !demoMode) { counting = true; countStart = performance.now(); countTicks = 0; }
+    else { counting = false; started = true; t0 = null; }
+    // bring the whole trainer into view (the component is same-origin)
+    try { if (window.frameElement && window.frameElement.scrollIntoView) window.frameElement.scrollIntoView({ block: "end", behavior: "smooth" }); } catch (_) {}
+  }
+  // the ghost pours by itself: the pointer sits on the target, lifted on breaks
+  function driveDemo() {
+    var s = steps[Math.min(i, steps.length - 1)];
+    if (!s || done) return;
+    if (isBreak(s)) { down = false; pointer = null; return; }
+    var p = gating ? s.path[0] : pointAt(s, Math.min(progress, 1));
+    pointer = [p[0], p[1]]; down = true;
+    trail.push(pointer); if (trail.length > 90) trail.shift();
+  }
+  var countTicks = 0;
+  function tickCountIn(now) {
+    var el = (now - countStart) / 1000, beat = Math.floor(el / 0.5);
+    while (countTicks <= beat && countTicks < 4) { playSound(countTicks === 3 ? "accent" : "tick"); countTicks++; }
+    if (el >= COUNT_S) { counting = false; started = true; t0 = null; }
+  }
+
+  function advance(t) {
+    var step = steps[i];
+    running = false; progress = 0;
+    if (!done) {
+      if (gating) {
+        if (isBreak(step)) { gating = false; tStep = t; }
+        else {
+          if (gateT0 === null) gateT0 = t;
+          var s0 = step.path[0];
+          var near = pointer && down && Math.hypot(pointer[0] - s0[0], pointer[1] - s0[1]) <= GATE_TOL;
+          if (near || t - gateT0 >= GATE_MAX) { gating = false; tStep = t; }
+        }
+        if (!gating) onStepStart(i, t, !isBreak(step) && !(pointer && down && Math.hypot(pointer[0] - step.path[0][0], pointer[1] - step.path[0][1]) <= GATE_TOL));
+      }
+      if (!gating) {
+        running = true;
+        progress = (t - tStep) / dur(i);
+        if (wig && pointer && down) wig.push(t, pointer);
+        judgeNotes(i, t);
+        if (progress >= 1) {
+          progress = 1; onStepEnd(i, t); i++; gating = true; gateT0 = null;
+          if (i >= steps.length) { done = true; i = steps.length - 1; }
+        }
+      }
+    } else { progress = 1; }
+    target = pointAt(steps[Math.min(i, steps.length - 1)], progress);
+    pourFoam(t, steps[Math.min(i, steps.length - 1)]);
+    if (running && pointer && down && !isBreak(steps[Math.min(i, steps.length - 1)])) {
+      errSum += Math.hypot(pointer[0] - target[0], pointer[1] - target[1]); errN++;
+    }
+    if (tilt.available && started && !finished) { tilt.target = tiltTarget(t); tilt.err += Math.abs(tilt.deg - tilt.target); tilt.samples++; }
+    if (t - lastSample >= 1 / SAMPLE_HZ) {
+      var pd = pointer && down;
+      samples.push([+t.toFixed(3), pd ? +pointer[0].toFixed(4) : 0, pd ? +pointer[1].toFixed(4) : 0, pd ? 1 : 0, i, gating && !done ? -1 : +progress.toFixed(4)]);
+      lastSample = t;
+    }
+    if (done && !finished) finish(true);
+  }
+  function onStepStart(k, t, timedOut) {
+    stepStart[k] = t; var step = steps[k]; var st = game.steps[k];
+    breakFrames = []; holdPts = [];
+    if (!isBreak(step)) {
+      var prevEnd = k === 0 ? 0 : (stepEnd[k - 1] !== undefined ? stepEnd[k - 1] : t);
+      var late = Math.max(0, t - prevEnd);
+      var hit = chart[k][0];
+      var tierT = timedOut ? 3 : tierBy(late * 1000, JUDGE.hit.lateMs);
+      var dist = pointer && down ? Math.hypot(pointer[0] - step.path[0][0], pointer[1] - step.path[0][1]) : Infinity;
+      var tierS = timedOut ? 3 : tierBy(dist, JUDGE.hit.space);
+      st.arrival_ms = Math.round(late * 1000);
+      applyJudgement(hit, Math.max(tierT, tierS), late);
+      if (navigator.vibrate) { try { navigator.vibrate([20, 40, 20]); } catch (_) {} }
+    }
+    wig = step.primitive === "wiggle" ? new Wiggle(step, k) : null;
+  }
+  function onStepEnd(k, t) {
+    stepEnd[k] = t; var step = steps[k], st = game.steps[k], notes = chart[k];
+    if (isBreak(step)) {
+      var lifted = breakFrames.length ? breakFrames.filter(function (d) { return !d; }).length / breakFrames.length : 0;
+      st.lifted = +lifted.toFixed(3);
+      applyJudgement(notes[0], tierByDesc(lifted, JUDGE.lift.lifted), 0);
+    }
+    // the last swing ends with the step, before the hand can turn back: it counts as far as it got
+    if (wig && wig.det && wig.det.dir) wig.onReversal([wig.det.extT, wig.det.extV, wig.det.dir]);
+    for (var n = 0; n < notes.length; n++) if (notes[n].tier === null) applyJudgement(notes[n], 3, 0);
+    if (wig && wig.step === k) st.wiggle = wig.stats();
+    wig = null;
+  }
+  var downG = false, downGSince = 0;
+  function debouncedDown(now) {
+    if (down) { if (!downG && now - downGSince >= DEBOUNCE_MS) downG = true; if (downG) downGSince = now; }
+    else { if (downG && now - downGSince >= DEBOUNCE_MS) downG = false; if (!downG) downGSince = now; }
+    return downG;
+  }
+  function judgeNotes(k, t) {
+    var step = steps[k], notes = chart[k];
+    if (isBreak(step)) { breakFrames.push(pointer && down); return; }
+    for (var n = 1; n < notes.length; n++) {
+      var note = notes[n]; if (note.tier !== null) continue;
+      var tAbs = stepStart[k] + note.tRel;
+      if (note.type === "beat") { if (t > tAbs + wig.P / 3) applyJudgement(note, 3, 0); continue; }
+      if (t < tAbs) break;
+      if (pausedGap) { note.tier = -1; continue; }
+      var isDown = down || debouncedDown(performance.now());
+      if (!isDown || !pointer) { applyJudgement(note, 3, 0); continue; }
+      var err = Math.hypot(pointer[0] - note.pos[0], pointer[1] - note.pos[1]);
+      var tier = tierBy(err, JUDGE[note.type].space);
+      if (note.type === "hold") {
+        holdPts.push(pointer.slice());
+        if (holdPts.length >= 4) {
+          var mx = 0, my = 0; holdPts.forEach(function (p) { mx += p[0]; my += p[1]; }); mx /= holdPts.length; my /= holdPts.length;
+          var v = 0; holdPts.forEach(function (p) { v += (p[0] - mx) * (p[0] - mx) + (p[1] - my) * (p[1] - my); });
+          if (Math.sqrt(v / holdPts.length) > HOLD_DRIFT && tier < 3) tier++;
+        }
+      }
+      applyJudgement(note, tier, 0);
+    }
+    pausedGap = false;
+  }
+  // the cup fills as you pour: foam lands where the spout (the pointer) is,
+  // with the flow and height the current step asks for; keeping the spout
+  // down through a stop bleeds the last flow into the next element
+  function pourFoam(t, step) {
+    if (!foam) return;
+    var dt = foamDt ? Math.min(t - foamDt, 0.1) : 0; foamDt = t;
+    if (dt <= 0) return;
+    var q = 0, phi = 0, spout = null;
+    if (pointer && down && step) {
+      if (isBreak(step)) { q = 0.7 * lastPourQ; phi = 1.0; }
+      else { q = (FLOW_Q[step.flow] !== undefined ? FLOW_Q[step.flow] : 0.5) * Math.min(Math.max(tempo, 0.01), 2); phi = HEIGHT_PHI[step.height] !== undefined ? HEIGHT_PHI[step.height] : 1.0; lastPourQ = q; }
+      spout = pointer;
+    }
+    try { foam.step(dt, spout, q, phi); } catch (err) { lastError = String(err); foam = null; }
+  }
+  function tiltTarget(t) { return 22 * Math.max(0, 1 - (t / routeTotal) / 0.75); }
+  function fidelity() { if (!errN) return null; var over = Math.max(0, errSum / errN - FREE); return Math.round(100 * Math.min(Math.max(1 - over / SPAN, 0), 1)); }
+
+  function finish(complete) {
+    finished = true; started = false;
+    if (!done && running && !isBreak(steps[i]) && chart[i]) { for (var n = 0; n < chart[i].length; n++) if (chart[i][n].tier === null) chart[i][n].tier = -1; }
+    if (wig && game.steps[wig.step]) game.steps[wig.step].wiggle = wig.stats();
+    // A closing sample stamped half a second past the finish so the replay
+    // reaches the same final tick as the screen did.
+    var pd = pointer && down;
+    samples.push([+(tNow + 0.5).toFixed(3), pd ? +pointer[0].toFixed(4) : 0, pd ? +pointer[1].toFixed(4) : 0, pd ? 1 : 0, i, done ? 1 : (gating ? -1 : +progress.toFixed(4))]);
+    game.grade = gradeOf(game);
+    setScore(scoreHtml(game, true));             // the header shows the final number too
+    results = { grade: game.grade, score: game.score, accuracy: game.accuracy, maxCombo: game.maxCombo, counts: game.counts.slice(), complete: !!complete, demo: demoMode };
+    document.getElementById("finish").disabled = true; document.getElementById("demo").disabled = false;
+    document.getElementById("start").disabled = false; document.getElementById("start").textContent = demoMode ? "Start" : "Play again";
+    document.getElementById("title").style.color = "";
+    if (demoMode) { setText("Demo complete — now pour it yourself", "Press Start and follow the ghost."); setScore(""); demoMode = false; pointer = null; down = false; return; }
+    setText(complete ? "Drill complete — " + (game.grade ? "grade " + game.grade : "scored") : "Drill stopped", "Full report below.");
+    var payload = {
+      version: 1, score: game.score, max_combo: game.maxCombo, accuracy: +game.accuracy.toFixed(4), grade: game.grade, misses: game.misses,
+      judged: game.judged, judgements: { perfect: game.counts[0], great: game.counts[1], good: game.counts[2], miss: game.counts[3] },
+      health_min: game.healthMin, milk_out_step: game.milkOutStep, lab: labMode, orient: orient,
+      cup: foam ? { coverage: +foam.coverage().toFixed(4), poured: +foam.poured.toFixed(4) } : null,
+      tilt: tilt.available ? { available: true, mean_err_deg: tilt.samples ? +(tilt.err / tilt.samples).toFixed(1) : null } : { available: false },
+      steps: game.steps.map(function (s) { return { index: s.index, name: s.name, primitive: s.primitive,
+        judgements: { perfect: s.counts[0], great: s.counts[1], good: s.counts[2], miss: s.counts[3] }, arrival_ms: s.arrival_ms, lifted: s.lifted, wiggle: s.wiggle }; })
+    };
+    setValue({ run: runId, samples: samples, done: !!complete, duration: tNow, tempo: tempo, game: payload });
+  }
+
+  // ── pointer: the spout tip (or a stylus) on the glass ───────────────────
+  function toCup(e) { var r = cv.getBoundingClientRect(); return toRoute([(e.clientX - r.left - cx) / R, (e.clientY - r.top - cy) / R]); }
+  cv.addEventListener("pointerdown", function (e) {
+    if (!e.isPrimary || demoMode) return; e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    down = true; downSince = performance.now(); pointer = toCup(e);
+  });
+  cv.addEventListener("pointermove", function (e) {
+    if (!e.isPrimary || demoMode) return; e.preventDefault(); if (!down) return;
+    pointer = toCup(e);
+    trail.push(pointer); if (trail.length > 90) trail.shift();
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) {
+    cv.addEventListener(ev, function (e) { if (!e.isPrimary || demoMode) return; down = false; upSince = performance.now(); if (ev !== "pointercancel") pointer = null; else setTimeout(function () { if (!down) pointer = null; }, 120); });
+  });
+
+  document.getElementById("start").addEventListener("click", function () { if (!steps.length || started || counting) return; beginRun(false); });
+  document.getElementById("bigstart").addEventListener("click", function () { if (!steps.length || started || counting) return; beginRun(false); });
+  document.getElementById("bigdemo").addEventListener("click", function () { if (!steps.length || started || counting) return; beginRun(true); });
+  document.getElementById("demo").addEventListener("click", function () { if (!steps.length || started || counting) return; beginRun(true); });
+  document.getElementById("finish").addEventListener("click", function () { if ((started || counting) && !finished) { counting = false; started = true; finish(false); } });
+  document.getElementById("reset").addEventListener("click", function () { runId++; reset(); });
+
+  // ── drawing ─────────────────────────────────────────────────────────────
+  var css = getComputedStyle(document.documentElement);
+  function themeVar(n, fb) { var v = css.getPropertyValue(n).trim(); return v || fb; }
+  function toScreen(u) {           // route units -> screen units (still cup radii)
+    if (orient === "held-right") return [u[1], -u[0]];
+    if (orient === "held-left") return [-u[1], u[0]];
+    return u;
+  }
+  function toRoute(v) {            // screen units -> route units
+    if (orient === "held-right") return [-v[1], v[0]];
+    if (orient === "held-left") return [v[1], -v[0]];
+    return v;
+  }
+  function P(u) { var v = toScreen(u); return [cx + v[0] * R, cy + v[1] * R]; }
+  function rotationRad() { return orient === "held-right" ? -Math.PI / 2 : (orient === "held-left" ? Math.PI / 2 : 0); }
+  function poly(c2, path, color, width) {
+    c2.strokeStyle = color; c2.lineWidth = width; c2.lineJoin = "round"; c2.lineCap = "round"; c2.beginPath();
+    for (var k = 0; k < path.length; k++) { var q = P(path[k]); if (k) c2.lineTo(q[0], q[1]); else c2.moveTo(q[0], q[1]); }
+    c2.stroke();
+  }
+  function dot(c2, u, r, fill, stroke, width) { var q = P(u); c2.beginPath(); c2.arc(q[0], q[1], r, 0, Math.PI * 2); if (fill) { c2.fillStyle = fill; c2.fill(); } if (stroke) { c2.strokeStyle = stroke; c2.lineWidth = width || 2; c2.stroke(); } }
+  function buildStatic() {
+    var off = document.createElement("canvas"); off.width = Math.round(W * dpr); off.height = Math.round(CH * dpr);
+    var c2 = off.getContext("2d"); c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c2.fillStyle = themeVar("--canvas", "#1b1512"); c2.fillRect(0, 0, W, CH);
+    c2.fillStyle = themeVar("--cup", "#6b4a2e"); c2.beginPath(); c2.arc(cx, cy, R, 0, Math.PI * 2); c2.fill();
+    c2.strokeStyle = themeVar("--rim", "#e6dccf"); c2.lineWidth = 2; c2.stroke();
+    c2.fillStyle = themeVar("--muted", "rgba(236,227,214,0.78)"); c2.font = "12px system-ui"; c2.textAlign = "center";
+    if (orient === "flat") { c2.fillText("far side", cx, cy - R - 6); c2.fillText("handle / you", cx, cy + R + 16); }
+    else {
+      // the far side and the pitcher side sit left and right of the cup;
+      // their labels go in the top corners so they are never cut off by
+      // the canvas edge (the gap beside a phone-width cup is ~20 px)
+      var left = orient === "held-right" ? "\u2190 far side" : "\u2190 pitcher";
+      var right = orient === "held-right" ? "pitcher \u2192" : "far side \u2192";
+      var ty = Math.max(13, Math.min(cy - R - 6, 16));
+      c2.textAlign = "left"; c2.fillText(left, 4, ty);
+      c2.textAlign = "right"; c2.fillText(right, W - 4, ty);
+      // the handle: the bottom of the phone
+      c2.strokeStyle = themeVar("--rim", "#e6dccf"); c2.lineWidth = Math.max(6, R * 0.08); c2.lineCap = "round";
+      c2.beginPath(); c2.arc(cx, cy + R * 1.02, R * 0.22, Math.PI * 0.15, Math.PI * 0.85, false); c2.stroke();
+      c2.textAlign = "center"; c2.fillText("handle · bottom of the phone", cx, cy + R * 1.02 + R * 0.22 + 22);
+    }
+    for (var k = 0; k < steps.length; k++) {
+      var s = steps[k]; if (isBreak(s)) continue;
+      if (s.path.length === 1) dot(c2, s.path[0], Math.max(R * 0.12, 4), null, "rgba(150,220,255,0.28)", 1); else poly(c2, s.path, "rgba(150,220,255,0.28)", 1.2);
+    }
+    staticLayer = off;
+  }
+  function drawLane() {
+    var y0 = CH, h = LANE, hitX = 0.22 * W, look = 2.0 / tempo, pxPerS = 0.78 * W / look;
+    ctx.fillStyle = themeVar("--panel", "#292019"); ctx.fillRect(0, y0, W, h);
+    ctx.strokeStyle = "rgba(255,255,255,0.15)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, y0 + h / 2); ctx.lineTo(W, y0 + h / 2); ctx.stroke();
+    ctx.strokeStyle = themeVar("--accent", "#c8a96e"); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(hitX, y0 + 6); ctx.lineTo(hitX, y0 + h - 6); ctx.stroke();
+    if (!started && !finished) { ctx.fillStyle = themeVar("--muted", "#aaa"); ctx.font = "12px system-ui"; ctx.textAlign = "left"; ctx.fillText("notes scroll here — hit them at the line", hitX + 8, y0 + h / 2 + 4); return; }
+    var mid = y0 + h / 2;
+    for (var k = Math.max(0, i - 1); k < steps.length; k++) {
+      var notes = chart[k]; if (!notes) continue;
+      var st = steps[k];
+      var tS = noteTime({ step: k, tRel: 0 }), tE = tS + dur(k);
+      var xS = hitX + (tS - tNow) * pxPerS, xE = hitX + (tE - tNow) * pxPerS;
+      if (xE < -10 || xS > W + 10) continue;
+      if (!isBreak(st)) { ctx.fillStyle = k === i ? "rgba(150,220,255,0.25)" : "rgba(150,220,255,0.12)"; ctx.fillRect(Math.max(xS, 0), mid - 10, Math.min(xE, W) - Math.max(xS, 0), 20); }
+      for (var n = 0; n < notes.length; n++) {
+        var note = notes[n], x = hitX + (noteTime(note) - tNow) * pxPerS; if (x < -12 || x > W + 12) continue;
+        var col = note.tier === null || note.tier === undefined ? "#e6dccf" : (note.tier < 0 ? "#777" : TIER_COL[note.tier]);
+        ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = 2;
+        if (note.type === "hit") { ctx.beginPath(); ctx.arc(x, mid, 9, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = "#1b1512"; ctx.font = "bold 10px system-ui"; ctx.textAlign = "center"; ctx.fillText(String(k + 1), x, mid + 4); }
+        else if (note.type === "beat") { ctx.beginPath(); if (note.side > 0) { ctx.moveTo(x - 6, mid - 2); ctx.lineTo(x, mid - 14); ctx.lineTo(x + 6, mid - 2); } else { ctx.moveTo(x - 6, mid + 2); ctx.lineTo(x, mid + 14); ctx.lineTo(x + 6, mid + 2); } ctx.stroke(); }
+        else if (note.type === "lift") { ctx.beginPath(); ctx.moveTo(x - 6, mid + 8); ctx.lineTo(x, mid - 8); ctx.lineTo(x + 6, mid + 8); ctx.stroke(); }
+        else { ctx.beginPath(); ctx.arc(x, mid, 4, 0, Math.PI * 2); ctx.fill(); }
+      }
+    }
+    // milk bar + combo in the lane's top edge
+    var g = game; if (!g) return;
+    ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(6, y0 + 4, W - 12, 5);
+    ctx.fillStyle = g.health > 30 ? "#f4ecdf" : "#ff7a6b"; ctx.fillRect(6, y0 + 4, (W - 12) * g.health / 100, 5);
+    // tilt gauge: your cup tilt vs the target (tilt toward the pitcher, level as it fills)
+    if (tilt.available && orient !== "flat") {
+      var gx0 = W - 96, gy = y0 + h - 14, gw = 88;
+      ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(gx0, gy - 4, gw, 8);
+      var tx = gx0 + gw * Math.min(Math.max((tilt.target + 10) / 50, 0), 1), ux = gx0 + gw * Math.min(Math.max((tilt.deg + 10) / 50, 0), 1);
+      ctx.fillStyle = "#ffdc3c"; ctx.fillRect(tx - 1, gy - 7, 2, 14);
+      ctx.fillStyle = Math.abs(tilt.deg - tilt.target) < 6 ? "#8fe08f" : "#ffb347"; ctx.beginPath(); ctx.arc(ux, gy, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = themeVar("--muted", "#aaa"); ctx.font = "10px system-ui"; ctx.textAlign = "left"; ctx.fillText("tilt " + Math.round(tilt.deg) + "° / " + Math.round(tilt.target) + "°", gx0, gy - 9);
+    }
+  }
+  function drawResults() {
+    var r = results; if (!r) return;
+    if (r.demo) {                 // the demo leaves the poured cup in full view
+      ctx.textAlign = "center"; ctx.font = "bold 14px system-ui"; ctx.fillStyle = themeVar("--fg", "#ece3d6");
+      ctx.fillText("That was the ghost — press Start to pour it yourself", cx, Math.max(18, cy - R - 14));
+      return;
+    }
+    // dim only lightly: the cup you poured stays visible under the grade
+    ctx.fillStyle = "rgba(0,0,0,0.38)"; ctx.fillRect(0, 0, W, CH);
+    var gcol = { S: "#ffd54a", A: "#8fe08f", B: "#7cc4ff", C: "#ffb347", D: "#bbbbbb" }[r.grade] || "#ddd";
+    ctx.shadowColor = "rgba(0,0,0,0.85)"; ctx.shadowBlur = 8;
+    ctx.textAlign = "center"; ctx.fillStyle = gcol; ctx.font = "bold 72px system-ui"; ctx.fillText(r.demo ? "▶" : (r.grade || "—"), cx, cy - R * 0.45);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 22px system-ui"; ctx.fillText(String(r.score).replace(/\B(?=(\d{3})+(?!\d))/g, ","), cx, cy - R * 0.1);
+    ctx.font = "14px system-ui"; ctx.fillText("accuracy " + Math.round(r.accuracy * 100) + "%  ·  max combo " + r.maxCombo, cx, cy + R * 0.08);
+    var total = r.counts.reduce(function (a, b) { return a + b; }, 0) || 1, x = cx - R * 0.8, y = cy + R * 0.25, w = R * 1.6;
+    for (var k = 0; k < 4; k++) { var wk = w * r.counts[k] / total; ctx.fillStyle = TIER_COL[k]; ctx.fillRect(x, y, wk, 12); x += wk; }
+    ctx.font = "12px system-ui"; ctx.fillStyle = "#eee"; ctx.fillText("perfect " + r.counts[0] + " · great " + r.counts[1] + " · good " + r.counts[2] + " · miss " + r.counts[3], cx, y + 28);
+    var wigs = game.steps.filter(function (s) { return s.wiggle; });
+    if (wigs.length) { var ws = wigs[0].wiggle; ctx.fillStyle = "#ffdc3c"; ctx.fillText("wiggle " + ws.hz.toFixed(1) + " Hz vs " + ws.target_hz.toFixed(1) + (ws.steadiness !== null ? "  ·  rhythm " + Math.round(ws.steadiness) + "/100" : ""), cx, y + 46); }
+    ctx.fillStyle = "#ccc"; ctx.fillText(r.demo ? "That was the ghost · press Start to pour it yourself" : (r.complete ? "Full report below · Play again to retry" : "Stopped early · scored steps below"), cx, cy + R * 0.85);
+    ctx.shadowBlur = 0; ctx.shadowColor = "transparent";
+  }
+  function draw() {
+    if (!staticLayer) buildStatic();
+    ctx.clearRect(0, 0, W, CH + LANE);
+    ctx.drawImage(staticLayer, 0, 0, W, CH);
+    if (foam && (started || finished || counting)) { try { foam.draw(ctx, cx, cy, R, rotationRad()); } catch (err) { lastError = String(err); foam = null; } }
+    var step = steps[Math.min(i, steps.length - 1)];
+    if (step && !isBreak(step)) { if (step.path.length === 1) dot(ctx, step.path[0], Math.max(R * 0.12, 4), null, "rgba(150,220,255,0.95)", 3); else poly(ctx, step.path, "rgba(150,220,255,0.95)", 3); }
+    if (trail.length > 1) poly(ctx, trail, "rgba(255,255,255,0.9)", 2);
+    if (step) {
+      var hitR = Math.max(R * 0.09, 8);
+      if (started && !done && gating && !isBreak(step)) { var pulse = 1 + 0.25 * Math.sin(tNow * 6); dot(ctx, step.path[0], hitR * pulse, null, "#2878be", 3); dot(ctx, step.path[0], 4, "#2878be"); }
+      // approach ring for the NEXT step's start dot, shrinking into it before the current step ends
+      if (started && !done && running && i + 1 < steps.length && !isBreak(steps[i + 1])) {
+        var tApp = Math.min(Math.max(1 / tempo, 0.7), 1.6), remain = stepStart[i] + dur(i) - tNow;
+        if (remain >= 0 && remain <= tApp) { var rr = hitR * (1 + 2 * remain / tApp); dot(ctx, steps[i + 1].path[0], rr, null, "rgba(120,196,255,0.85)", 2); dot(ctx, steps[i + 1].path[0], 3, "#7cc4ff"); }
+      }
+      // approach rings for the next couple of ticks/beats
+      if (started && !done && running && chart[i]) {
+        var shown = 0;
+        for (var n = 1; n < chart[i].length && shown < 3; n++) {
+          var note = chart[i][n]; if (note.tier !== null) continue;
+          var ta = stepStart[i] + note.tRel, rem = ta - tNow, win = note.type === "beat" && wig ? wig.P : 0.6;
+          if (rem < 0 || rem > win) continue;
+          dot(ctx, note.pos, Math.max(R * 0.05, 5) * (1 + 2 * rem / win), null, note.type === "beat" ? "rgba(255,220,60,0.8)" : "rgba(255,255,255,0.6)", 1.5); shown++;
+        }
+      }
+      if (started || finished) { dot(ctx, target, Math.max(R * 0.06, 7), "#ffdc3c"); dot(ctx, target, Math.max(R * 0.10, 11), null, "#ffdc3c", 2); }
+    }
+    if (pointer && down) { dot(ctx, pointer, 7, "#ffffff", "#1e1e1e", 1); }
+    // popups
+    for (var p = popups.length - 1; p >= 0; p--) {
+      var pop = popups[p], age = tNow - pop.at; if (age > 0.6 || age < 0) { if (age > 0.6) popups.splice(p, 1); continue; }
+      var q = pop.pos ? P(pop.pos) : [cx, cy - R - 30]; ctx.globalAlpha = 1 - age / 0.6; ctx.fillStyle = pop.col; ctx.font = "bold 14px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(pop.text, q[0], q[1] - 14 - age * 30); ctx.globalAlpha = 1;
+    }
+    if (counting) {
+      var el = (performance.now() - countStart) / 1000, n2 = Math.min(3, Math.floor(el / 0.5)), label = n2 < 3 ? String(3 - n2) : "GO";
+      ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fillRect(0, 0, W, CH);
+      ctx.fillStyle = "#ffdc3c"; ctx.font = "bold 64px system-ui"; ctx.textAlign = "center"; ctx.fillText(label, cx, cy + 22);
+      setText("Get ready — rest the spout on the blue dot", "Count-in: " + label);
+    }
+    drawLane();
+    if (finished) drawResults();
+    // header text
+    if (steps.length && started && !finished) {
+      var st = steps[Math.min(i, steps.length - 1)], n3 = steps.length;
+      var onPath = pointer && down && Math.hypot(pointer[0] - target[0], pointer[1] - target[1]) <= PATH_TOL;
+      var state = gating && !isBreak(st) ? "GO TO THE DOT" : (isBreak(st) ? (pointer && down ? "LIFT OFF THE GLASS" : "LIFTED ✓") : (onPath ? "ON PATH" : "OFF PATH → follow the ghost"));
+      var head = (demoMode ? "DEMO  ·  " : "") + state + "  ·  step " + (i + 1) + "/" + n3 + " " + st.name;
+      var tipTxt = st.height + " spout · flow " + st.flow + " · " + st.tip;
+      if (wig && running) { var ws = wig.stats(); tipTxt = (ws.hz ? ws.hz.toFixed(1) + " Hz" : "— Hz") + " · target " + wig.targetHz.toFixed(1) + " · leaves " + ws.reversals + "/" + (st.path.length - 1) + (ws.steadiness !== null ? " · rhythm " + Math.round(ws.steadiness) : ""); }
+      setText(head, tipTxt);
+      document.getElementById("title").style.color = gating && !isBreak(st) ? "#7cc4ff" : (isBreak(st) ? themeVar("--fg", "#ece3d6") : (onPath ? "#8fe08f" : "#ffb347"));
+      setScore(scoreHtml(game, false));
+    } else if (!started && !finished && !counting) { document.getElementById("title").style.color = ""; }
+  }
+  var lastError = null;
+  function frame(now) {
+    try {
+      if (counting) tickCountIn(now);
+      if (started && !finished) {
+        if (t0 === null) { t0 = now; t0Perf = performance.now(); lastFrameNow = now; }
+        if (now - lastFrameNow > 250) pausedGap = true;      // tab hidden / throttled: skip those notes
+        lastFrameNow = now;
+        tNow = Math.max(0, (now - t0) / 1000);
+        if (demoMode) driveDemo();
+        advance(tNow);
+        scheduler();
+      }
+      draw();
+    } catch (err) { lastError = String(err); if (window.console) console.error(err); }
+    requestAnimationFrame(frame);
+  }
+
+  // ── theme + Streamlit lifecycle ─────────────────────────────────────────
+  function applyTheme(theme) {
+    if (!theme) return;
+    var root = document.documentElement.style, light = theme.base === "light";
+    if (theme.backgroundColor) root.setProperty("--bg", theme.backgroundColor);
+    if (theme.textColor) { root.setProperty("--fg", theme.textColor); root.setProperty("--muted", light ? "rgba(43,33,25,0.72)" : "rgba(236,227,214,0.78)"); }
+    if (theme.primaryColor) root.setProperty("--accent", theme.primaryColor);
+    root.setProperty("--on-accent", light ? "#ffffff" : "#2b2119");
+    if (theme.secondaryBackgroundColor) root.setProperty("--panel", theme.secondaryBackgroundColor);
+    root.setProperty("--canvas", light ? "#efe6d8" : "#1b1512");
+    root.setProperty("--rim", light ? "#7a5a3a" : "#e6dccf");
+    css = getComputedStyle(document.documentElement); staticLayer = null;
+  }
+  window.addEventListener("message", function (ev) {
+    var d = ev.data; if (!d || d.type !== "streamlit:render") return;
+    var a = d.args || {};
+    applyTheme(d.theme);
+    var key = JSON.stringify([a.route, a.tempo, a.cup_mm, a.countin, a.lab, a.orient, a.tilt]);
+    if (key !== cfgKey) {
+      cfgKey = key; steps = (a.route || []).map(function (s) { return Object.assign({}, s); });
+      tempo = a.tempo || 1.0; cupMm = a.cup_mm || 80; countIn = a.countin !== 0 && a.countin !== false; labMode = !!a.lab; runId++;
+      orient = resolveOrient(a.orient); useTilt = a.tilt !== 0 && a.tilt !== false;
+      layout(); reset();
+    }
+    // a hand-off from Analyze (a fresh focus nonce): bring the trainer up
+    if (a.focus && a.focus !== lastFocus) {
+      lastFocus = a.focus;
+      // (clear of the app's fixed ~60 px toolbar, so the title stays readable)
+      setTimeout(function () { try { var fe = window.frameElement; if (fe && fe.scrollIntoView) { fe.style.scrollMarginTop = "64px"; fe.scrollIntoView({ block: "start", behavior: "smooth" }); } } catch (_) {} }, 150);
+    }
+    setHeight();
+  });
+  window.addEventListener("resize", layout);
+  try { new ResizeObserver(function () { setHeight(); }).observe(document.body); } catch (_) {}
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(setHeight);
+  // read-only hook for automated end-to-end tests (Playwright follows the ghost);
+  // `started` turns true only after the count-in (args.countin=0 skips it)
+  window.__leo = { get target() { return target; }, get step() { return i; }, get gating() { return gating; },
+                   get started() { return started; }, get finished() { return finished; }, get done() { return done; },
+                   get samples() { return samples.length; }, get downs() { return samples.filter(function (s) { return s[3]; }).length; },
+                   get pointer() { return pointer; }, get down() { return down; }, get counting() { return counting; },
+                   get game() { return game; }, get lastJudgement() { return lastJudgement; }, get muted() { return muted; },
+                   get wiggle() { return wig ? wig.stats() : null; }, get lastError() { return lastError; },
+                   get orient() { return orient; }, get foam() { return foam ? { coverage: foam.coverage(), poured: foam.poured } : null; },
+                   get tilt() { return tilt; }, get demo() { return demoMode; },
+                   get header() { return document.getElementById("score").textContent; },
+                   toScreen: toScreen, toRoute: toRoute,
+                   isBreak: function () { var s = steps[Math.min(i, steps.length - 1)]; return !!(s && isBreak(s)); },
+                   cupPx: function () { return { cx: cx, cy: cy, R: R }; } };
+  send("streamlit:componentReady", { apiVersion: 1 });
+  layout(); reset(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

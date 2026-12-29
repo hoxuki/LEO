@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LEO: AI latte-art coach</title>
+<meta name="description" content="LEO, the latte-art coach. Master the pour. Earn your mane. Works offline; your data stays on your device.">
+<meta name="theme-color" content="#24150c">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="tutor/tutor.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#analyze" aria-label="LEO home">
+      <img src="assets/wordmark-400.png" srcset="assets/wordmark-400.png 1x, assets/wordmark.png 2x" width="73" height="38" alt="LEO">
+      <span class="tagline">Master the pour. Earn your mane.</span>
+    </a>
+    <button class="chip" id="xpchip" hidden aria-label="Level and XP, open the Journey"></button>
+    <div class="profile">
+      <button class="iconbtn" id="profbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="profpop">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>
+        <span class="profile-name" id="profname">Your name</span>
+      </button>
+      <div class="pop" id="profpop" role="dialog" aria-label="Profile and settings" hidden>
+        <label for="barista">Barista name (attached to pours you save)</label>
+        <input type="text" id="barista" placeholder="e.g. Alex" autocomplete="nickname" maxlength="40">
+        <p class="small mute" id="proflevel" style="margin:.6rem 0 0"></p>
+        <label style="margin-top:.8rem">Theme</label>
+        <div class="seg" role="group" aria-label="Theme" id="themeseg">
+          <button data-theme="auto" aria-pressed="true">Auto</button>
+          <button data-theme="light" aria-pressed="false">Light</button>
+          <button data-theme="dark" aria-pressed="false">Dark</button>
+        </div>
+        <p class="small mute" style="margin:.8rem 0 0">Everything LEO knows about you stays on this device. Export a backup from Progress.</p>
+      </div>
+    </div>
+  </div>
+</header>
+<div class="tabbar-wrap"><nav class="tabs" id="tabs" aria-label="Sections"></nav></div>
+<main id="view" tabindex="-1" aria-live="polite"></main>
+<footer>LEO <span id="ver"></span> · all data stays on this device</footer>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="data/core.js"></script>
+<script src="data/routes.js"></script>
+<script src="data/thumbs.js"></script>
+<script src="data/modules.js"></script>
+<script src="js/util.js"></script>
+<script src="js/store.js"></script>
+<script src="js/gamify.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/drill.js"></script>
+<script src="js/rehearse.js"></script>
+<script src="tutor/tutor.js"></script>
+<script src="js/library.js"></script>
+<script src="js/journey.js"></script>
+<script src="js/progress.js"></script>
+<script src="js/analyze.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

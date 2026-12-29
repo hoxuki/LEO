@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Secrets — never commit API keys or webhook URLs
+.streamlit/secrets.toml
+
+# Editor / OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Data & artifacts (collected pours, sample photos, videos, model weights)
+/data/
+*.mp4
+*.mov
+*.avi
+# ...except the shipped checkpoints the app loads (candidates stay local)
+latte_coach/model/weights/*
+!latte_coach/model/weights/latte_net.pt
+!latte_coach/model/weights/route_net.pt
+!latte_coach/model/weights/foam_seg.pt
+!latte_coach/model/weights/inverse_net.pt

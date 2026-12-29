@@ -1,0 +1,22 @@
+# Core app — fully standalone: no API keys, no cloud.
+# Floors are the versions the suite was run on.
+# OpenCV 5.0 changed the shape of several Python return values (e.g.
+# convexityDefects is (N, 4) instead of (N, 1, 4)); the engines are
+# validated against 4.x, so stay there until 5.x is verified end to end.
+opencv-python-headless>=4.8,<5
+numpy>=2.2
+pillow>=12.3          # image-parsing CVEs fixed in 12.3
+
+# HUD-annotated replay encoding (H.264 so browsers can play it)
+imageio
+imageio-ffmpeg
+
+# Neural-net engine (CPU wheels — the CUDA default is ~2 GB). Powers
+# HybridCoach via the shipped checkpoint, and local training/retraining.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.6               # weights_only torch.load of the fp16 state dicts
+torchvision
+
+# Optional: web image scraping for extra training data
+# (scripts/fetch_datasets.py --scrape). Uncomment to use.
+# ddgs

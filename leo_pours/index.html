@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>LEO Pours</title>
+<meta name="description" content="Pour latte art on a simulated cup of espresso. No install, no accounts, works offline.">
+<meta name="theme-color" content="#24150c">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <img class="mark" src="wordmark-600.png" srcset="wordmark-600.png 1x, wordmark.png 2x" width="120" height="30" alt="LEO Pours">
+  <label class="sr" for="pick">Design</label>
+  <select id="pick"></select>
+  <div class="seg" role="group" aria-label="Mode">
+    <button id="m-free" aria-pressed="true">Free pour</button>
+    <button id="m-learn" aria-pressed="false">Learn</button>
+  </div>
+  <button id="helpbtn" class="icon" aria-label="How to pour">?</button>
+</header>
+
+<main class="stage" id="stage">
+  <canvas id="cv" tabindex="0" aria-label="Cup of espresso. Press and drag to pour milk."></canvas>
+  <div class="hud" aria-live="off">
+    <span id="hH">height low</span><span id="hF">flow 0%</span>
+    <span class="gw"><span class="gauge"><i id="lg"></i></span><b id="lv">50%</b></span>
+  </div>
+  <div class="msg" id="msg" role="status"></div>
+  <div class="result" id="result" hidden>
+    <button class="x" id="resx" aria-label="Close result">&times;</button>
+    <div class="score" id="sc"></div>
+    <div id="sctext"></div>
+  </div>
+</main>
+
+<section class="dock" id="dock" aria-label="Controls">
+  <div class="card" id="learn" hidden></div>
+  <div class="sliders">
+    <label>Height <output id="hv">low</output>
+      <input id="height" type="range" min="0" max="100" value="0"></label>
+    <label>Flow <output id="fv">90%</output>
+      <input id="flow" type="range" min="10" max="100" value="90"></label>
+  </div>
+  <div class="btns">
+    <button class="primary" id="watch">Watch</button>
+    <button id="clear">Clear</button>
+    <button id="replay">Replay</button>
+    <button id="done">Score</button>
+    <button id="png">Save PNG</button>
+  </div>
+  <div class="chks">
+    <label><input type="checkbox" id="guide" checked> Guide</label>
+    <label><input type="checkbox" id="half" checked> Start half full</label>
+  </div>
+</section>
+
+<dialog id="help">
+  <h2>How to pour</h2>
+  <ul>
+    <li><b>Mouse</b>: hold to pour low, drag to move. <kbd>Shift</kbd> or right button pours high. Wheel changes the flow.</li>
+    <li><b>Touch</b>: one finger pours low, a second finger lifts the jug. The milk lands just ahead of your finger.</li>
+    <li><b>Pen</b>: press harder to pour lower.</li>
+    <li><b>Keys</b>: hold <kbd>Space</kbd> to pour at the pointer, arrows move it, <kbd>1</kbd> to <kbd>0</kbd> set the flow.</li>
+    <li><b>Low</b> floats white milk and pushes it away from you: swing side to side and it folds into leaves. <b>High</b> dives under and draws a thin line: the final cut. No milk floats until the cup is about half full.</li>
+    <li>Follow the <b>gold dot</b>: it shows where to pour next and waits if you fall behind. An arrow above it means pour high. Untick Guide to pour freely.</li>
+    <li>Stop before the brim. Pouring on past full spills over the rim and costs points.</li>
+  </ul>
+  <button id="helpok" class="primary">Got it</button>
+</dialog>
+
+<script src="foam.js"></script>
+<script src="routes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

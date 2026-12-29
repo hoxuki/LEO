@@ -1,0 +1,51 @@
+# Runs the test suite on every push; on main, publishes web/ (the static LEO app) to GitHub Pages once it passes.
+# Publishing is skipped until Pages is enabled: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+# web/ is committed as built (python scripts/build_web.py); nothing is built here.
+name: Tests and web deploy
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt playwright
+      - run: playwright install --with-deps chromium
+      - name: Run the tests
+        run: python -u tests/run_tests.py 2>&1 | tee tests.log
+        shell: bash        # with pipefail: a failing suite fails the step
+      - name: Only tests that need data/ may skip
+        run: |
+          ! grep -E '^  SKIP .*\((torch|torchvision|playwright|chromium|node|OpenCV)' tests.log
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v5

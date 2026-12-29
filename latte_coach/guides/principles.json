@@ -1,0 +1,176 @@
+{
+ "built": "2026-09-08",
+ "principles": [
+  {
+   "rule": "Integration height controls whether milk dives under the crema or floats on it: pour high and thin to blend and preserve a dark canvas, then drop low and close to the surface (near-open) to draw.",
+   "why": "A high, thin stream pierces the crema and mixes underneath so the surface stays brown; once the spout is within roughly a centimetre of the surface the same milk rides on top instead, which is what makes the drawn element read white. This one height cue is treated across published guides as more fundamental than any wrist motion.",
+   "supported_by": [
+    "Monk's Head",
+    "Heart",
+    "Stacked Hearts",
+    "Tulip",
+    "Rosetta",
+    "Bear",
+    "Rabbit",
+    "Cat",
+    "Swan",
+    "Elephant",
+    "Fish",
+    "Slosetta"
+   ]
+  },
+  {
+   "rule": "Flow rate is a control independent of spout movement, used deliberately to size elements and set the wet/dry foam ratio.",
+   "why": "Widening or shrinking a disc, thickening a leaf, or getting drier foam for etching is achieved by changing how fast milk is poured, not by moving the pitcher differently; several designs explicitly warn that too slow a flow sinks the milk while too fast blasts through the crema.",
+   "supported_by": [
+    "Monk's Head",
+    "Cat",
+    "Rosetta",
+    "Tulip",
+    "Winged Tulip",
+    "Peacock"
+   ]
+  },
+  {
+   "rule": "Milk and foam are a budgeted resource across the whole pour: integrate only as far as the remaining elements need (not to a fixed 'full'), and consciously ration flow between early and late elements.",
+   "why": "Multi-element designs stop integrating at a deliberate fraction of the cup specifically to leave both liquid volume and un-collapsed foam for the elements still to come; several sources describe pouring the first element gently and later ones with more force for exactly this reason.",
+   "supported_by": [
+    "Tulip",
+    "Stacked Hearts",
+    "Winged Tulip",
+    "Phoenix",
+    "Heart in a Heart",
+    "Seahorse",
+    "Reverse Tulip"
+   ]
+  },
+  {
+   "rule": "Bigger or foundational elements are poured first, while the canvas is freshest and the most milk/foam volume remains; smaller and detail elements are added last.",
+   "why": "The first element gets the thickest, least-collapsed foam and the most room, so pros reserve it for whatever part of the design is largest or structurally load-bearing (a head, a base rosetta, a body); everything poured afterward is progressively smaller and fits into whatever surface is left.",
+   "supported_by": [
+    "Elephant",
+    "Dragon",
+    "Owl",
+    "Bear",
+    "Seahorse",
+    "Peacock",
+    "Phoenix"
+   ]
+  },
+  {
+   "rule": "Stacked or pushed multi-layer patterns (tulips and everything built from them) require an explicit flow-cut or scoop-back between layers so each push lands into a distinct crescent left by the last.",
+   "why": "Without a pause the layers bleed into one continuous blob instead of nested rings; the 'scoop up and back' or full stop is what leaves the crescent of exposed crema for the next push to wrap around, and the force of that push independently controls how tightly the wrap folds.",
+   "supported_by": [
+    "Tulip",
+    "Stacked Hearts",
+    "Winged Tulip",
+    "Wave Tulip",
+    "Rosetta in a Tulip",
+    "Reverse Tulip",
+    "Peacock",
+    "Fish"
+   ]
+  },
+  {
+   "rule": "Rosetta/fern leaf size, count and taper are set by wiggle amplitude and drift speed, not by consciously counting leaves.",
+   "why": "A wider lateral rock gives fatter leaves; a faster or slower retreat changes how many leaves fit before the cup fills; narrowing the wiggle while speeding the flow is how a rosetta is tapered to a point. Leaf count is a side-effect of these two dials, never a target pros aim at directly.",
+   "supported_by": [
+    "Rosetta",
+    "Slosetta",
+    "Swan",
+    "Dragon",
+    "Wave Heart"
+   ]
+  },
+  {
+   "rule": "A wiggled/shaken element naturally drifts toward the pourer as the pour continues; true mirror symmetry (two rosettas, two wings, two eyebrows) is produced by rotating the CUP between repeats, not by mirroring the wrist motion.",
+   "why": "The rocking manoeuvre inherently carries a pattern back toward the barista as surface current builds, so the same wrist action is reused for every repeat and the cup itself is turned between elements instead — which is what makes two independently-poured halves come out as true mirror images rather than requiring the pourer to learn a reversed motion.",
+   "supported_by": [
+    "Double Rosetta",
+    "Owl",
+    "Seahorse",
+    "Lion",
+    "Reverse Tulip"
+   ]
+  },
+  {
+   "rule": "The finishing pull-through/cut is always lifted and thinned before it starts, and is stopped short of any frame or neighbouring element rather than run all the way through it.",
+   "why": "A thin, raised stream slices the surface instead of adding a visible blob of milk, and ending the stroke early keeps the cut from dragging a bordering rosetta-ring or a second heart into the shape it was meant to finish.",
+   "supported_by": [
+    "Heart",
+    "Wave Heart",
+    "Tulip",
+    "Stacked Hearts",
+    "Rosetta",
+    "Framed Rosetta",
+    "Heart in a Heart",
+    "Fish"
+   ]
+  },
+  {
+   "rule": "Composite, animal and showpiece designs are explicitly assembled from the base repertoire — heart, rosetta, tulip, swan — and only attempted once those are fluent; the professional framing is literally 'an X is a Y with Z.'",
+   "why": "This is how the sources themselves teach the harder designs: a bunny is a heart whose cut stops short; a seahorse is a tulip fin plus two rosetta stems plus a heart-style tail cut; peacocks and phoenixes are explicitly said to assume the heart/rosetta/tulip/swan vocabulary is already automatic before it gets layered into something new.",
+   "supported_by": [
+    "Rabbit",
+    "Seahorse",
+    "Winged Tulip",
+    "Wave Tulip",
+    "Rosetta in a Tulip",
+    "Peacock",
+    "Phoenix",
+    "Framed Rosetta"
+   ]
+  },
+  {
+   "rule": "A design's trade name implies a fixed compositional order — what gets poured first, what wraps what — and substituting a different order, even from the same sub-techniques, produces a different, differently-named design.",
+   "why": "The clearest failure case across published guides poured a rosetta ring around a heart and labelled it 'Framed Rosetta,' when every source that actually uses that name pours a wide frame band FIRST with the rosetta stacked inside it and cut through at the end; getting the order right is as load-bearing as getting the sub-elements right.",
+   "supported_by": [
+    "Framed Rosetta",
+    "Heart in a Heart",
+    "Reverse Tulip"
+   ]
+  },
+  {
+   "rule": "Fine paired or small facial/decorative details (eyes, ears, teeth, whiskers, antennae, nostrils) are done as a post-pour etching or dry-foam pass, not free-poured, because reliably free-pouring small symmetric details in one small cup is not repeatable.",
+   "why": "Even champion-level routes fall back on a pick/etching tool for exactly the smallest, most failure-prone features, reserving free-pour skill for the larger structural elements; several designs note explicitly that free-pouring these details is a hobby-blog shortcut rather than professional practice.",
+   "supported_by": [
+    "Bear",
+    "Cat",
+    "Owl",
+    "Elephant",
+    "Dragon",
+    "Butterfly",
+    "Peacock",
+    "Seahorse"
+   ]
+  },
+  {
+   "rule": "Distinct manoeuvre types — placing, pushing, dragging/cutting — each carry their own characteristic spout height and flow-rate signature and must not be blended into one primitive.",
+   "why": "Placing and pushing are done low (under roughly a centimetre) with a moderate steady flow so milk floats and blooms; dragging or cutting is done raised and thinned so the stream slices instead of paints.",
+   "supported_by": [
+    "Peacock",
+    "Squirrel",
+    "Rosetta in a Tulip",
+    "Swan",
+    "Winged Tulip"
+   ]
+  },
+  {
+   "rule": "The spout marks the leading/top edge of whatever it is pouring, not the finished shape's geometric centre, so the aim point sits slightly beyond where the shape's centre should land.",
+   "why": "A disc or leaf grows in front of and around the spout tip, so aiming exactly at the intended centre under-shoots; a monk's-head-style dot and the top of a heart are both explicitly aimed a touch past centre for this reason.",
+   "supported_by": [
+    "Monk's Head",
+    "Heart"
+   ]
+  },
+  {
+   "rule": "Wiggle/shake cadence and overall pace are governed ranges tied to cup size, not arbitrary — roughly 2.5-4 oscillations per second for a classic rosetta, slower for larger cups and faster for smaller ones.",
+   "why": "",
+   "supported_by": [
+    "Rosetta",
+    "Framed Rosetta",
+    "Owl"
+   ]
+  }
+ ]
+}

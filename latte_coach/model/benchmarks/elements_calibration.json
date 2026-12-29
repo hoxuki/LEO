@@ -1,0 +1,50 @@
+{
+ "Tulip": {
+  "unit": "tier",
+  "method": "constant",
+  "a": 0.0338,
+  "b": 3.9032,
+  "constant": 4.0,
+  "reliable": false,
+  "resid_lo": -1.0,
+  "resid_hi": 0.2,
+  "lo": 3.0,
+  "hi": 8.0,
+  "n": 30,
+  "r": 0.025,
+  "loo_mae_linear": 0.6,
+  "loo_mae_constant": 0.6
+ },
+ "Rosetta": {
+  "unit": "leaf row",
+  "method": "constant",
+  "a": -0.1907,
+  "b": 10.8891,
+  "constant": 10.0,
+  "reliable": false,
+  "resid_lo": -2.0,
+  "resid_hi": 2.4,
+  "lo": 8.0,
+  "hi": 14.0,
+  "n": 27,
+  "r": -0.073,
+  "loo_mae_linear": 1.63,
+  "loo_mae_constant": 1.444
+ },
+ "Swan": {
+  "unit": "wing leaf row",
+  "method": "constant",
+  "a": -0.0728,
+  "b": 4.7093,
+  "constant": 4.0,
+  "reliable": false,
+  "resid_lo": 0.0,
+  "resid_hi": 1.8,
+  "lo": 3.0,
+  "hi": 7.0,
+  "n": 13,
+  "r": -0.063,
+  "loo_mae_linear": 1.154,
+  "loo_mae_constant": 0.692
+ }
+}
