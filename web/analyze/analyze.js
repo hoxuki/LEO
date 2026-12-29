@@ -3,6 +3,7 @@
  *   window.LeoAnalyze.mount(containerEl, { sample: "Heart"|"Tulip"|"Rosetta"|"Swan"|null,
  *                                          onSave(entry) -> Promise, onRehearse(routeSteps, title), onNav(section) })
  *   window.LeoAnalyze.analyseImage(imageData, {gate}) -> Promise<bundle>        (engine only: parity tests, other sections)
+ * Two kinds of photo: a finished pour (scored), or the espresso before the milk (the crema check: pour, swirl or pull another).
  *
  * The score is shown as soon as it is ready; the re-pour of the cup fills in after it. The engine (cvkit, coach, reverse, redraw,
  * pipeline, the simulator ../trainer/foam.js and the three nets in ../ml) loads lazily on first use: in a Web Worker when the page is served over http(s); on file://
@@ -28,7 +29,7 @@
   const b64 = (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
 
   let enginePromise = null;
-  /** -> {mode: "worker"|"main", analyse(imageData, {gate, onProgress, onGraded}) -> Promise<bundle>}; rejects with .needsServer on file:// without weights */
+  /** -> {mode: "worker"|"main", analyse(imageData, {gate, onProgress, onGraded}) -> Promise<bundle>, crema(imageData) -> Promise<answer>}; rejects with .needsServer on file:// without weights */
   function engine() {
     if (enginePromise) return enginePromise;
     const sw = SERVED && navigator.serviceWorker, early = sw && !sw.controller;
@@ -57,7 +58,8 @@
         const call = (msg, o = {}) => new Promise((res, rej) => { const id = ++n; pending.set(id, { res, rej, onProgress: o.onProgress, onGraded: o.onGraded }); w.postMessage(Object.assign({ id }, msg)); });
         w.onerror = (e) => { pending.forEach((p) => p.rej(new Error(e.message || "worker failed"))); pending.clear(); };
         await call({ cmd: "load", ml: ML });
-        return { mode: "worker", analyse: (img, o) => call({ cmd: "analyse", image: { data: img.data.buffer.slice(0), width: img.width, height: img.height }, gate: o.gate !== false }, o).then((m) => m.bundle) };
+        const post = (cmd, img, o) => call({ cmd, image: { data: img.data.buffer.slice(0), width: img.width, height: img.height }, gate: !o || o.gate !== false }, o).then((m) => m.bundle);
+        return { mode: "worker", analyse: (img, o) => post("analyse", img, o), crema: (img) => post("crema", img) };
       } catch (e) { /* no worker after all (blocked, old browser): main thread below */ }
     }
     await seq(CODE);
@@ -73,9 +75,9 @@
       for (const n of ["grader", "segmenter", "inverse"]) { M[n] = root.LeoNN.load(W[n].json, b64(W[n].b64)); W[n].b64 = null; }
       cal = W.cal;
     }
-    return { mode: "main", analyse: (img, o) => new Promise((res, rej) => setTimeout(() => {
-      try { res(root.LeoPipeline.analyse(img, M, cal, { gate: o.gate !== false, progress: o.onProgress, graded: o.onGraded })); } catch (e) { rej(e); }
-    }, 30)) };
+    const later = (f) => new Promise((res, rej) => setTimeout(() => { try { res(f()); } catch (e) { rej(e); } }, 30));
+    return { mode: "main", crema: (img) => later(() => root.LeoPipeline.crema(img, M)),
+      analyse: (img, o) => later(() => root.LeoPipeline.analyse(img, M, cal, { gate: o.gate !== false, progress: o.onProgress, graded: o.onGraded })) };
   }
 
   // ------------------------------------------------------------------ small helpers
@@ -97,6 +99,13 @@
   const scoreColor = (s) => (s >= 80 ? "green" : s >= 60 ? "orange" : "red");
   const tierWord = (s) => (s >= 80 ? "strong" : s >= 60 ? "ok" : "work on this");
   const confWord = (c) => (c == null ? "" : c >= 0.85 ? "high" : c >= 0.6 ? "fair" : "low");
+
+  const CREMA = {                                                      // the crema check's answers
+    pour: ["✅", "Good crema: pour now", "It is rich and covers the coffee, so white milk will stand out. Give the cup a gentle swirl and pour within about 30 seconds, while the crema holds."],
+    swirl: ["🌀", "Swirl it, then pour", "Dark coffee shows through the crema. Swirl the cup gently to close the gaps and pour right away. If they stay open, pull a fresh shot."],
+    pale: ["🟡", "Pale crema", "You can pour, but white milk will stand out less. A light roast is often this pale. Otherwise a finer grind or fresher beans can make the next shot darker."],
+    none: ["⛔", "Hardly any crema", "The coffee looks nearly black, and latte art needs crema to hold its shape. Pull a fresh shot; if it comes out the same, try a finer grind or fresher beans."],
+    milk: ["🥛", "That looks like milk, not espresso", "The crema check is for the espresso, before the milk goes in. If this is espresso, a bright reflection can look like milk: turn the cup out of the light and try again."] };
 
   function canvasOf(rgba) {
     const c = document.createElement("canvas");
@@ -268,7 +277,7 @@
     opts = opts || {};
     addCss();
     const SAMPLES = ["Heart", "Tulip", "Rosetta", "Swan"];
-    let state = { sample: SAMPLES.indexOf(opts.sample) >= 0 ? opts.sample : null }, token = 0, urls = [];
+    let state = { sample: SAMPLES.indexOf(opts.sample) >= 0 ? opts.sample : null, crema: false }, token = 0, urls = [];
     box.innerHTML = "";
     const rootEl = document.createElement("div");
     rootEl.className = "leo-az";
@@ -284,17 +293,25 @@
       if (state.sample) {
         pick.innerHTML = '<div class="az-row"><div class="az-samples" role="group" aria-label="Sample cup">' + samples + '</div><button type="button" id="az-own">📷 Grade mine</button></div>';
       } else {
-        pick.innerHTML = '<p>Upload or snap a <b>top-down photo</b> of your latte. LEO scores it on eight criteria and shows how it was poured.</p>' +
+        const kind = (crema, text) => '<button type="button" data-crema="' + (crema ? 1 : "") + '" aria-pressed="' + (state.crema === crema) + '">' + text + "</button>";
+        pick.innerHTML = '<div class="az-row" role="group" aria-label="What are you checking?">' + kind(false, "🎨 A finished pour") + kind(true, "☕ Crema check") + "</div>" +
+          (state.crema ? "<p>Snap your <b>espresso before you pour</b>, straight down over the cup. LEO looks at the crema and tells you whether to pour, swirl or pull another.</p>"
+            : "<p>Upload or snap a <b>top-down photo</b> of your latte. LEO scores it on eight criteria and shows how it was poured.</p>") +
           '<div class="az-row"><label class="az-btn az-primary" style="margin:0;color:var(--az-on)">Choose a photo<input class="az-sr" type="file" id="az-file" accept="image/*"></label>' +
           '<label class="az-btn" style="margin:0;color:var(--az-ink)">Take a photo<input class="az-sr" type="file" id="az-cam" accept="image/*" capture="environment"></label></div>' +
-          '<p class="az-small az-mute" style="margin-top:.8rem">No latte to hand? Try a sample cup.</p><div class="az-samples">' + samples + "</div>";
+          (state.crema ? "" : '<p class="az-small az-mute" style="margin-top:.8rem">No latte to hand? Try a sample cup.</p><div class="az-samples">' + samples + "</div>");
+        pick.querySelectorAll("[data-crema]").forEach((b) => { b.onclick = () => { if (state.crema !== !!b.dataset.crema) other(); }; });
         const onFile = (e) => { const f = e.target.files && e.target.files[0]; if (f) runPhoto(f, null); e.target.value = ""; };
         pick.querySelector("#az-file").onchange = onFile; pick.querySelector("#az-cam").onchange = onFile;
       }
       pick.querySelectorAll("[data-sample]").forEach((b) => { b.onclick = () => runSample(b.dataset.sample); });
       const own = pick.querySelector("#az-own");
-      if (own) own.onclick = () => { token++; state.sample = null; out.innerHTML = ""; drawPicker(); };
+      if (own) own.onclick = mine;
     }
+    /** from a sample cup back to the visitor's own photo */
+    function mine() { token++; state.sample = null; out.innerHTML = ""; drawPicker(); }
+    /** to the other kind of photo: a finished pour <-> the crema check */
+    function other() { state.crema = !state.crema; mine(); pick.querySelector("[aria-pressed=true]").focus(); }
 
     function busy(text, mainThread) {
       out.innerHTML = '<div class="az-card az-busy" role="status"><span class="az-spin"></span><div><b class="az-msg">' + esc(text) + "</b>" +
@@ -317,16 +334,19 @@
       state.sample = null; drawPicker();
       const my = ++token;
       const upd = busy("Reading your photo…");
-      try { const d = await decode(file); if (my !== token) return; await run(my, d, null); } catch (e) { if (my === token) fail(e); }
+      try { const d = await decode(file); if (my === token) await look(my, d); } catch (e) { if (my === token) fail(e); }
     }
+    const look = (my, d) => (state.crema ? checkCrema : run)(my, d, null).catch((e) => { if (my === token) fail(e); });
+    const loading = () => busy(SERVED ? "Loading the judge (18 MB, first time only)…" : "Loading the judge (first time only)…");
+    const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
     async function run(my, d, sample) {
-      let upd = busy(SERVED ? "Loading the judge (18 MB, first time only)…" : "Loading the judge (first time only)…");
+      let upd = loading();
       const t0 = Date.now();
       let eng;
       try { eng = await engine(); } catch (e) { if (my === token) fail(e); return; }
       if (my !== token) return;
       upd = busy(sample ? "Grading the sample cup…" : "Scoring your pour…", eng.mode === "main");
-      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
+      await painted();
       let bundle;
       let poured = null;                                               // fills in the re-pour once the score is on screen
       const graded = (b) => { if (my === token) { poured = show(b, d, sample); upd = (t) => { const m = out.querySelector(".az-msg"); if (m) m.textContent = t; }; } };
@@ -336,6 +356,39 @@
       root.LeoAnalyze.last = bundle;
       if (!poured) graded(bundle);                                     // a refused photo has no score to show first
       if (poured) poured(bundle);
+    }
+
+    // ---------------------------------------------------------------- the crema check
+    async function checkCrema(my, d) {
+      loading();
+      const eng = await engine();
+      if (my !== token) return;
+      busy("Looking at the crema…", eng.mode === "main");
+      await painted();
+      const c = await eng.crema(d.img);
+      if (my !== token) return;
+      const [icon, title, text] = c.error ? ["🚫", "LEO can’t read this photo", c.error] : CREMA[c.verdict];
+      out.innerHTML = '<div class="az-card az-crema"><div class="az-ringrow"><span id="az-cupslot"></span><h3 style="margin:0">' + icon + " " + esc(title) + "</h3></div><p>" + esc(text) + "</p>" +
+        '<p class="az-small az-mute" style="margin:0">' + (c.area ? "LEO goes by the colour inside the line. It can miss a crema that is thin, and light changes the colour, so check your shots in the same spot. " : "") + "Your photo never leaves this device, and nothing is saved.</p></div>";
+      out.querySelector("#az-cupslot").replaceWith(coffeeOf(d.canvas, c.area));
+      if (c.verdict === "milk") out.appendChild(again("🎨 Score it as a finished pour", d));
+    }
+    /** the photo around the coffee, with the oval LEO read (the whole photo when it found none) */
+    function coffeeOf(photo, area) {
+      const c = document.createElement("canvas"), g = c.getContext("2d"), S = 280, { width: w, height: h } = photo;
+      const { x, y, rx, ry, turn } = area || { x: w / 2, y: h / 2, rx: Math.max(w, h) / 2.8 }, k = S / 2.8 / Math.max(rx, ry || 0);
+      c.width = c.height = S; c.className = "az-cup"; c.style.cssText = "width:140px;height:140px;background:#2b211a";
+      c.setAttribute("role", "img"); c.setAttribute("aria-label", area ? "Your espresso, with a line around the coffee LEO read" : "Your photo");
+      g.setTransform(k, 0, 0, k, S / 2 - k * x, S / 2 - k * y); g.drawImage(photo, 0, 0);
+      if (area) for (const [px, col] of [[7, "#24150c80"], [3, "#ffffff"]]) { g.beginPath(); g.ellipse(x, y, rx, ry, turn, 0, 2 * Math.PI); g.lineWidth = px / k; g.strokeStyle = col; g.stroke(); }
+      return c;
+    }
+    /** a button that looks at the same photo as the other kind */
+    function again(text, d) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "az-primary az-again"; b.textContent = text;
+      b.onclick = () => { other(); look(token, d); };
+      return b;
     }
 
     // ---------------------------------------------------------------- results
@@ -349,6 +402,7 @@
         note.className = "az-note az-warn az-error"; note.setAttribute("role", "alert");
         note.innerHTML = (r.not_latte ? "🚫 " : "") + esc(r.error);
         out.appendChild(c); out.appendChild(note);
+        if (r.no_milk) out.appendChild(again("☕ Check its crema instead", d));
         return null;
       }
       const fb = b.feedback, pattern = fb.pattern_identified || r.pattern_identified || "Unknown";
@@ -479,7 +533,7 @@
       if (sample) {
         keep.innerHTML = '<p class="az-small az-mute">Sample cups are never logged or saved.</p><div class="az-row"><button type="button" id="az-mine">📷 Grade my own latte</button>' +
           '<button type="button" id="az-pros">🖐 Rehearse the pros’ ' + esc(sample) + "</button></div>";
-        keep.querySelector("#az-mine").onclick = () => { token++; state.sample = null; out.innerHTML = ""; drawPicker(); };
+        keep.querySelector("#az-mine").onclick = mine;
         keep.querySelector("#az-pros").onclick = () => goRehearse(sample);
         return;
       }
@@ -519,6 +573,7 @@
     mount, engine,
     /** engine only: ImageData-like {data RGBA, width, height} -> bundle (results, feedback, cup, recipe, view, timing) */
     analyseImage: (img, o) => engine().then((e) => e.analyse(img, o || {})),
+    cremaOf: (img) => engine().then((e) => e.crema(img)),
     decode, physicsRead, physicsCount, whatWasRead,        // exposed for the tests
   };
 })(window);

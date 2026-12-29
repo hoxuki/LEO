@@ -3,8 +3,7 @@ coach.py — classical-CV latte art grader (no ML dependencies).
 
 Pipeline: blur gate → cup detection (Hough) → foam segmentation (Otsu,
 k-means fallback) → eight metrics weighted into an overall
-(see ``LatteArtCoach.WEIGHTS``). ``analyze_canvas_direct`` additionally
-grades a pre-pour espresso canvas.
+(see ``LatteArtCoach.WEIGHTS``).
 
 The expensive first half (resize, grey, focus, cup, LAB, foam) is one
 ``segment`` call that returns a ``Segmentation``; grading and the pour
@@ -139,38 +138,10 @@ class LatteArtCoach:
             return seg.error_dict
         return self._extract_features(seg)
 
-    def analyze_canvas_direct(self, image: np.ndarray) -> Dict:
-        """Pre-pour espresso check: grade only the crema canvas and say
-        whether it's worth pouring art onto. Verdicts: pour / ok / repull."""
-        seg = self.segment(image, foam=False)
-        if not seg.ok:
-            if seg.retake:
-                small = seg.focus == 0.0 and (seg.error or "").startswith("This photo is too small")
-                return {"error": seg.error if small else
-                        "Image is too blurry to judge the crema — retake with the camera held still.",
-                        "retake": True}
-            return {"error": "Could not detect the cup rim. Shoot top-down "
-                             "with even lighting."}
-        # Whole cup surface is crema before the pour (empty foam mask).
-        crema = self._analyze_crema_quality(None, seg.cup_mask, lab=seg.lab,
-                                            crema_mask=seg.cup_mask)
-        if crema >= 70:
-            verdict, advice = "pour", ("Rich, even canvas — pour now, while "
-                                       "it stays that way (within ~30 s).")
-        elif crema >= 50:
-            verdict, advice = "ok", ("Workable but not ideal — pour promptly; "
-                                     "expect slightly softer contrast.")
-        else:
-            verdict, advice = "repull", ("Pale, grey, or patchy crema — the "
-                                         "art will wash out. Re-dial the "
-                                         "grind and pull a fresh shot.")
-        return {"crema_quality": crema, "verdict": verdict, "advice": advice}
-
     # ------------------------------------------------------------- pipeline
-    def segment(self, image: np.ndarray, foam: bool = True) -> Segmentation:
+    def segment(self, image: np.ndarray) -> Segmentation:
         """Resize, blur-gate, find the cup, convert to LAB and segment the
-        foam — once. ``foam=False`` leaves the foam mask empty (the whole
-        cup is crema, as before a pour)."""
+        foam — once."""
         if image is None or image.size == 0:
             return Segmentation(image=np.zeros((1, 1, 3), np.uint8),
                                 gray=np.zeros((1, 1), np.uint8), focus=0.0,
@@ -211,8 +182,7 @@ class LatteArtCoach:
         seg.cup_mask, seg.cup_center, seg.cup_radius = mask, (x, y), r
         seg.lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
         seg.l_channel = seg.lab[:, :, 0]
-        seg.foam_mask = (self._segment_foam(seg.l_channel, mask, seg.l_masked)
-                         if foam else np.zeros_like(mask))
+        seg.foam_mask = self._segment_foam(seg.l_channel, mask, seg.l_masked)
         return seg
 
     # --------------------------------------------------------- segmentation

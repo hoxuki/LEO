@@ -279,6 +279,54 @@ and photos originally 960 px wide or narrower are now fetched at 500 px (or
 skipped), so their id and md5 will differ from a row made from the full
 original. Keep the local folder; each row's `page` leads to its source.
 
+## 10. Espresso photos (`latte_coach/model/benchmarks/espresso_photos.csv`)
+
+What the web app's **crema check** (`crema` in `web/analyze/pipeline.js`,
+2026-12-30) was set and tried on: 164 photos of one cup of coffee, from
+Wikimedia Commons and Openverse (mostly Flickr), under the same licence
+policy as section 9. No network was trained for it: the shipped segmenter
+finds the coffee, then a few limits on its colour decide.
+
+- **Labels** (`crema`): by eye, by an AI model, before any answer of the
+  check on that photo was seen. No barista has checked them. *good*;
+  *pale* (blond); *broken* (dark coffee shows, or only a thin film);
+  *none*; *milk* (a milk drink); *unusable* (side view, cut off).
+- **Two batches** (`batch`): the limits were set on batch 1. Batch 2 was
+  downloaded afterwards to try them on photos they had not seen.
+
+What it says, in a browser ("retake" = LEO can't read this photo):
+
+| Photos | Batch 1 (limits set on it) | Batch 2, first try |
+|---|---|---|
+| good | 33: 27 pour, 5 retake, 1 pale | 14: 10 pour, 3 retake, 1 milk |
+| pale | 9: 6 pale, 2 pour, 1 milk | 2: 1 pale, 1 milk |
+| broken | 6: 4 swirl, 1 pale, 1 pour | 7: 4 pour, 2 retake, 1 swirl |
+| none | 9: 5 none, 3 retake, 1 pour | 15: 6 none, 6 retake, 3 swirl |
+| milk | 25: 15 milk, 4 retake, 3 pale, 3 pour | 12: 10 milk, 1 pale, 1 pour |
+| unusable | 27: 24 retake, 2 milk, 1 pale | 5: 4 retake, 1 pour |
+
+After that first try two limits moved: black coffee under a soft light is
+dark grey, not black, and 6% of bare coffee is now enough for "swirl" (it
+was 8%). That turned one *broken* into swirl and one *none* into none, so
+batch 2 is no longer an unseen test. Any later change needs new photos.
+
+What to expect from it:
+
+- No good espresso was told to swirl or to pull another, and one of the 24
+  without crema was told to pour.
+- It misses thin crema: 4 of the 13 broken ones are still told to pour. A
+  thin brown film has the colour of crema.
+- A bright reflection can read as milk, and black tea as crema.
+- Colours are taken as the browser shows them, with the photo's own colour
+  profile applied. OpenCV ignores that profile, so set limits in the
+  browser, not in Python.
+
+The photos are not in the repo (`data/espresso_photos/`, gitignored). Each
+row has the credit, the page and the file's address; saved under its `file`
+name in `data/espresso_photos/raw/`, the photos are used by the test "on
+real espressos the crema check …", which prints this table with today's
+limits.
+
 ## Baseline v1 (2026-07-03) — superseded
 
 271 weak-labelled samples (Heart 76 · Rosetta 89 · Tulip 98 · Swan 8),

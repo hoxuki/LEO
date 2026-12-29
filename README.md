@@ -42,7 +42,7 @@ Press Ctrl+C in the terminal to stop the server.
 
 | Section | What it does |
 |---|---|
-| **Analyze** | Take or pick a top-down photo. LEO checks that it is a latte, scores it on eight criteria (contrast, definition, symmetry, centering, coverage, texture, sheen, crema), names the design, gives one thing to fix, and shows how it could have been poured when its re-pour is close enough. You can download a scorecard and save the pour. |
+| **Analyze** | Take or pick a top-down photo. LEO checks that it is a latte, scores it on eight criteria (contrast, definition, symmetry, centering, coverage, texture, sheen, crema), names the design, gives one thing to fix, and shows how it could have been poured when its re-pour is close enough. You can download a scorecard and save the pour. **Crema check**, in the same place, looks at the espresso before you pour: pour now, swirl it first, or pull another. |
 | **Rehearse** | Learn a route before you pour it. Five ways: **Free pour** (a simulated cup: follow the gold dot; hold to pour low, Shift or right button to pour high), **Trace on the phone** (the phone is the cup, follow a ghost spout), **Wiggle lab** (practise an even wrist swing to a metronome), **Live camera** and **Upload a clip** (a marker taped to your spout is tracked). |
 | **Library** | 32 designs from Monk's Head to showpieces, each with a step-by-step tutor: the cup after every step, the spout's path, height, flow and time. |
 | **Journey** | XP, levels, daily streaks, badges and a ladder of designs to master. |
@@ -327,6 +327,7 @@ All of this runs on your device, in a background thread of the browser.
 | Stage | What it does | Measured or guessed |
 |---|---|---|
 | **Cup check** | The segmenter marks each pixel as outside, coffee or foam. Foam on less than 3% of the cup, or no cup, gives a retake message. Code: `web/analyze/pipeline.js` | Network output |
+| **Crema check** | For a photo of the espresso before the milk. The segmenter finds the coffee; then LEO measures how much of it is bare black coffee, and how near its colour is to milk. Code: `crema` in `web/analyze/pipeline.js` | A rule of thumb about colour, tried on real photos ([results](DATA_SOURCES.md#10-espresso-photos-latte_coachmodelbenchmarksespresso_photoscsv)) |
 | **Grade** | Classic image measurements give the eight scores. The grader network names the design. Code: `web/analyze/coach.js` | Scores are measured from the pixels. What counts, and how much, is LEO's own choice, not a competition's rules |
 | **Design and count** | The design name picks the kind of route. A tulip's tiers are counted from the white bands beside its centre line. A rosetta's leaves and a swan's are not counted: LEO gives the usual number. All are shown as a range. Code: `web/analyze/redraw.js`, `reverse.js` | Tiers: read from the photo, sometimes one off. Leaves: a fixed guess |
 | **Where it sits** | Hearts, tulips and rosettas are mirror images about a centre line, with stripes that meet on it in a V. `redraw.js` tries every direction and keeps the best one. A swan is tried both ways up and with its head on either side. Then the outline is measured | Measured from the foam |
@@ -496,6 +497,8 @@ requires that credit wherever the photo is shown. Never commit a photo from `dat
 - **The check trusts the name.** On the test cups, all 30 tulips would also pass as rosettas, and 25 of 29 rosettas as tulips:
   both are a stack of V-shaped stripes. If the name is wrong, so is the pour.
 - **Swans** are the hardest: a third are not shown.
+- **The crema check goes by colour.** On 47 photos of good espressos it never asked for a new shot, but it told 4 of 13
+  broken or thin cremas to pour. A bright reflection can look like milk to it.
 - **Tier and leaf counts are ranges**, not counts.
 - Photos must be taken from above with the whole cup in view. Free-pour animals, etched and layered pieces get no route.
 - The grader learned its scores mostly from the classic image measurements, not from judges.

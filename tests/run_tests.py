@@ -891,20 +891,6 @@ def _():
     assert len(default) == 7 and default[0]["metric"] == "texture"
 
 
-# ── crema canvas pre-check ──────────────────────────────────────────────────
-@test("coach: canvas pre-check verdicts")
-def _():
-    _need_sample()
-    from latte_coach.coach import LatteArtCoach
-    coach = LatteArtCoach()
-    res = coach.analyze_canvas_direct(cv2.imread(str(SAMPLE)))
-    assert "error" not in res
-    assert res["verdict"] in ("pour", "ok", "repull") and res["advice"]
-    assert 0.0 <= res["crema_quality"] <= 100.0
-    flat = np.full((480, 480, 3), 128, np.uint8)
-    assert coach.analyze_canvas_direct(flat).get("retake") is True
-
-
 # ── classifier confidence ───────────────────────────────────────────────────
 @test("model: pattern confidence + top-2")
 def _():
@@ -2804,8 +2790,6 @@ def _():
     assert tiny.get("retake") and tiny["error"].startswith("This photo is too small (16×16 px)"), tiny
     flat = coach.analyze_photo_direct(np.full((480, 480, 3), 128, np.uint8))
     assert flat.get("retake") and "blurry" in flat["error"] and "focus score" not in flat["error"], flat
-    canvas = coach.analyze_canvas_direct(np.full((40, 60, 3), 90, np.uint8))
-    assert "too small" in canvas["error"], canvas
 
 
 @test("guides: the guide files hold guides, not notes about them; clipped cues end on a word")
@@ -3912,15 +3896,29 @@ class _WaWeb:
         self.page.goto(f"http://127.0.0.1:{self.srv.server_address[1]}/__h.html")
         return self
 
+    def snap(self, bgr, until):
+        """Choose this picture as the photo, wait for `until`, and return what the page then says."""
+        self.page.set_input_files("#az-file", files=[{"name": "photo.png", "mimeType": "image/png", "buffer": cv2.imencode(".png", bgr)[1].tobytes()}])
+        self.page.wait_for_selector(until)
+        return self.page.inner_text(".az-out")
+
     def __exit__(self, *a):
         self.browser.close()
         self.pw.stop()
         self.srv.shutdown()
 
 
-def _wa_need():
+def _text_page():
+    page = np.full((600, 800, 3), 245, np.uint8)
+    for k in range(12):
+        cv2.putText(page, "INVOICE  0042  total 118.00 due 30 days", (30, 50 + 45 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 30), 2)
+    return page
+
+
+def _wa_need(torch=True):
     _need_playwright()
-    _need_torch()
+    if torch:
+        _need_torch()
     for n in ("grader", "segmenter", "inverse"):
         if not (ROOT / "web" / "ml" / f"{n}.bin").exists():
             raise SkipTest("web/ml models not exported")
@@ -3947,13 +3945,10 @@ def _():
     for f in files:
         imgs["real_" + f.stem] = (cv2.imread(str(f)), True)
     # the gate: a page of text, noise, a black coffee (as the recon: test builds them)
-    page = np.full((600, 800, 3), 245, np.uint8)
-    for k in range(12):
-        cv2.putText(page, "INVOICE  0042  total 118.00 due 30 days", (30, 50 + 45 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 30), 2)
     black = np.full((600, 600, 3), (70, 90, 110), np.uint8)
     cv2.circle(black, (300, 300), 250, (235, 238, 240), -1)
     cv2.circle(black, (300, 300), 215, (20, 38, 62), -1)
-    imgs["page"] = (page, True)
+    imgs["page"] = (_text_page(), True)
     imgs["noise"] = (np.random.default_rng(1).integers(0, 255, (600, 800, 3), dtype=np.uint8), True)
     imgs["black"] = (black, True)
     keys = ["contrast_score", "definition", "symmetry", "centering", "surface_coverage", "texture", "sheen", "crema_quality", "overall"]
@@ -4007,10 +4002,6 @@ def _():
     _wa_need()
     shots = os.environ.get("LEO_WEB_SHOTS")
     ROUTE_KEYS = {"name", "primitive", "path", "seconds", "tip", "height", "flow", "wiggle", "amp", "osc", "target_hz"}
-    page_img = np.full((600, 800, 3), 245, np.uint8)
-    for k in range(12):
-        cv2.putText(page_img, "INVOICE  0042  total 118.00 due 30 days", (30, 50 + 45 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (30, 30, 30), 2)
-    png = cv2.imencode(".png", page_img)[1].tobytes()
     with _WaWeb() as w:
         pg = w.page
         pg.evaluate("mountIt('Heart')")
@@ -4035,13 +4026,83 @@ def _():
         assert all(set(s) == ROUTE_KEYS for s in got[0][0]), got[0][0][0]
         # a page of text: a retake message, no grade, no Save
         pg.click("#az-own")
-        pg.set_input_files("#az-file", files=[{"name": "page.png", "mimeType": "image/png", "buffer": png}])
-        pg.wait_for_selector(".az-error")
+        w.snap(_text_page(), ".az-error")
         msg = pg.inner_text(".az-error")
         assert "doesn't look like a latte" in msg and not pg.query_selector(".az-ring") and not pg.query_selector("#az-save"), msg
         if shots:
             pg.screenshot(path=os.path.join(shots, "web_analyze_refuse.png"), full_page=True)
         assert not w.errors, w.errors
+
+
+@test("webanalyze: the crema check tells good, broken, pale and missing crema and milk apart, and swaps with the finished-pour score")
+def _():
+    import base64
+    _wa_need(torch=False)
+    good, black, white = (38, 84, 150), (6, 10, 16), (235, 242, 246)
+
+    def cup(coffee, rim=(238, 240, 242), level=250, gap=0):              # an espresso from above: how far up the cup it comes, a gap in the crema
+        im = np.full((700, 900, 3), (60, 80, 105), np.uint8)
+        for r, colour in ((290, rim), (262, tuple(int(c * 0.93) for c in rim)), (level, coffee)):
+            cv2.circle(im, (450, 350), r, colour, -1, cv2.LINE_AA)
+        if gap:
+            cv2.circle(im, (480, 330), gap, black, -1, cv2.LINE_AA)
+        return np.clip(cv2.GaussianBlur(im, (0, 0), 1.2) + np.random.default_rng(0).normal(0, 3, im.shape), 0, 255).astype(np.uint8)
+
+    cases = {"good": (cup(good), "pour"), "low, upright photo": (cup(good, level=170).transpose(1, 0, 2).copy(), "pour"), "in a black cup": (cup(good, rim=(40, 38, 36)), "pour"),
+             "in dim light": ((cup(good) * 0.6).astype(np.uint8), "pour"), "blond": (cup((125, 172, 205)), "pale"), "a gap": (cup(good, gap=110), "swirl"),
+             "black coffee": (cup(black), "none"), "in a soft light": (cup((36, 37, 39)), "none"), "milk": (cup(white), "milk"), "half a cup": (cup(good)[:, :500].copy(), None), "a page of text": (_text_page(), None)}
+    with _WaWeb() as w:
+        pg = w.page
+        for name, (bgr, want) in cases.items():
+            rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
+            c = pg.evaluate("([b, w, h]) => LeoAnalyze.cremaOf(imgFrom(b, w, h))", [base64.b64encode(rgba.tobytes()).decode(), bgr.shape[1], bgr.shape[0]])
+            assert c.get("verdict") == want and bool(c.get("error")) == (want is None), (name, c)
+            if name in ("good", "low, upright photo"):                   # it was read where the coffee is
+                a, (x, y, r) = c["area"], (450, 350, 250) if name == "good" else (350, 450, 170)
+                assert max(abs(a["x"] - x), abs(a["y"] - y), abs(a["rx"] - r), abs(a["ry"] - r)) < 15, (name, a)
+        # on the page: one answer, nothing to save; a tap on the kind already chosen keeps it
+        pg.evaluate("mountIt(null)")
+        pg.click("text=Crema check")
+        assert "Good crema" in w.snap(cases["good"][0], ".az-crema") and not pg.query_selector("#az-save") and not pg.query_selector(".az-ring")
+        pg.click("text=Crema check")
+        assert pg.query_selector(".az-crema")
+        assert "can’t read" in w.snap(_text_page(), ".az-crema:has-text('🚫')")
+        # the wrong kind of photo is one tap from the other check
+        kind = "document.querySelector('[data-crema][aria-pressed=true]').textContent"
+        assert "looks like milk" in w.snap(cases["milk"][0], ".az-again")
+        pg.click(".az-again")
+        pg.wait_for_selector(".az-ring, .az-error")
+        assert "finished pour" in pg.evaluate(kind)
+        assert "no milk foam" in w.snap(cases["good"][0], ".az-error:has-text('no milk foam')")
+        pg.click(".az-again")
+        pg.wait_for_selector(".az-crema")
+        assert "Good crema" in pg.inner_text(".az-crema") and "Crema check" in pg.evaluate(kind)
+        assert pg.evaluate("window.saved.length") == 0 and not w.errors, w.errors
+
+
+@test("webanalyze: on real espressos the crema check sends no good one back and tells no bare coffee to pour")
+def _():
+    import csv
+    from collections import Counter
+    _wa_need(torch=False)
+    raw = ROOT / "data" / "espresso_photos" / "raw"
+    with open(ROOT / "latte_coach" / "model" / "benchmarks" / "espresso_photos.csv", encoding="utf-8", newline="") as fh:
+        rows = [r for r in csv.DictReader(fh) if (raw / r["file"]).exists()]
+    if len(rows) < 100:
+        raise SkipTest("espresso photos not downloaded")
+    said = {}
+    with _WaWeb() as w:
+        w.page.route("**/photo/*", lambda r: r.fulfill(path=raw / r.request.url.rsplit("/", 1)[1]))
+        for r in rows:
+            c = w.page.evaluate("f => LeoAnalyze.decode('/photo/' + f).then((d) => LeoAnalyze.cremaOf(d.img))", r["file"])
+            for batch in (r["batch"], "all"):
+                said.setdefault((r["crema"], batch), Counter())[c.get("verdict") or "retake"] += 1
+        assert not w.errors, w.errors
+    for (crema, batch), n in sorted(said.items()):
+        print(f"        {crema}, {'all' if batch == 'all' else 'batch ' + batch}: {sum(n.values())}: " + ", ".join(f"{v} {k}" for k, v in n.most_common()))
+    good, pale, none = (said[k, "all"] for k in ("good", "pale", "none"))
+    assert good["pour"] >= 0.7 * sum(good.values()) and not good["none"] and not good["swirl"], good
+    assert pale["pale"] >= 0.6 * sum(pale.values()) and none["pour"] + none["pale"] + none["milk"] <= 1, (pale, none)
 
 
 @test("webanalyze: the coaching line gives one count, a range unless it is reliable; a big photo is bounded")

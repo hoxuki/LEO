@@ -32,7 +32,7 @@ Hand-written: `index.html`, `app.css`, `manifest.webmanifest`, `js/*.js`. Genera
 | Library: gallery, Pour Tutor, search, principles, milk prep | done, composing new routes is limited (below) |
 | Journey: levels, badges, streaks, Path to the Lion; Progress: stats, SVG trend charts, 7-day plan, photo gallery, drill log | done |
 | Journal backup: export / import one JSON file (photos inline); the Streamlit CSV backup also imports | done |
-| Analyze: sample cups, upload / camera, the is-it-a-latte check, scores, the recovered pour, hand-off to Rehearse | done: `analyze/`, with the networks in `ml/` run in a Web Worker |
+| Analyze: sample cups, upload / camera, the is-it-a-latte check, scores, the recovered pour, hand-off to Rehearse; the crema check (the espresso before the pour) | done: `analyze/`, with the networks in `ml/` run in a Web Worker |
 | Video (coaching HUD, report, annotated clip), Live (the HUD over the camera), Rehearse's Live camera and Upload a clip drills | done: `video/` |
 | PWA | done |
 
@@ -54,6 +54,6 @@ Hand-written: `index.html`, `app.css`, `manifest.webmanifest`, `js/*.js`. Genera
     data/      generated .js data (LEO_DATA, LEO_ROUTES, LEO_THUMBS, tutor/<design>.js)
     assets/    icons, wordmark, the first screen's animation, sample cups
     ml/        the three networks and the JavaScript that runs them
-    analyze/   photo grading and pour reverse-engineering
+    analyze/   photo grading, pour reverse-engineering and the crema check
     video/     Video, Live and the camera drills
     leo_pours/ trainer/ tutor/   copies made by the build
